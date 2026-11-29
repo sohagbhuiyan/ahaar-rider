@@ -1,4 +1,5 @@
-import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
+import { PermissionStatus, type PermissionResponse } from 'expo';
+import type { BarcodeScanningResult } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import { useRef, useState, type ReactNode } from 'react';
 import { Linking, Modal, Pressable, Text, TextInput, View } from 'react-native';
@@ -6,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui';
 import { normalizeBoxToken } from '@/lib/delivery';
+import { loadOptionalNative } from '@/lib/nativeCompat';
 import { cn } from '@/lib/utils';
 
 /** What the screen made of a scan, shown over the camera. */
@@ -31,6 +33,22 @@ interface Props {
   footer?: ReactNode;
 }
 
+/**
+ * expo-camera is optional: a binary built without it can still check box
+ * labels by typing the code (see lib/nativeCompat).
+ */
+const Camera = loadOptionalNative<typeof import('expo-camera')>('ExpoCamera', () =>
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded only when the native module exists
+  require('expo-camera'),
+);
+
+const NO_CAMERA: PermissionResponse = { granted: false, canAskAgain: false, expires: 'never', status: PermissionStatus.DENIED };
+function useNoCamera(): [PermissionResponse, () => Promise<PermissionResponse>] {
+  return [NO_CAMERA, async () => NO_CAMERA];
+}
+/** Chosen once per binary, so the hook order never changes between renders. */
+const useCameraPermissions = Camera ? Camera.useCameraPermissions : useNoCamera;
+
 /** The same QR stays in view for many frames: ignore it for a moment. */
 const SAME_CODE_COOLDOWN_MS = 2500;
 
@@ -54,7 +72,8 @@ function ScannerBody({ eyebrow, title, onClose, onToken, continuous = false, foo
   const [permission, requestPermission] = useCameraPermissions();
   const [feedback, setFeedback] = useState<ScanFeedback | null>(null);
   const [torch, setTorch] = useState(false);
-  const [typing, setTyping] = useState(false);
+  // No camera in this build: straight to typing the code.
+  const [typing, setTyping] = useState(!Camera);
   const [typed, setTyped] = useState('');
   const busy = useRef(false);
   const done = useRef(false);
@@ -137,8 +156,15 @@ function ScannerBody({ eyebrow, title, onClose, onToken, continuous = false, foo
         </View>
       ) : (
         <View className="flex-1">
-          {granted ? (
-            <CameraView
+          {!Camera ? (
+            <View className="flex-1 items-center justify-center px-8">
+              <Text className="text-center text-sm text-white/70">
+                Scanning is not available in this version of the app. Type the code on the box sticker below, and update
+                AHAAR Rider to scan.
+              </Text>
+            </View>
+          ) : granted ? (
+            <Camera.CameraView
               style={{ flex: 1 }}
               facing="back"
               enableTorch={torch}

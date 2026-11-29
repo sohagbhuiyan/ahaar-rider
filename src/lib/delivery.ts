@@ -1,10 +1,12 @@
 import * as Location from 'expo-location';
 import { Linking } from 'react-native';
+import { toast } from 'sonner-native';
 
 import type { BadgeVariant } from '@/components/ui';
 import { errorReason, extractErrorMessage } from '@/lib/api/client';
 import type { ActiveJob, CarRunStop, DeliveryStatus, DispatchReason, Job, PodType, RunStatus, WrongRunHint } from '@/lib/api/types';
 import type { TrackingPlan } from '@/lib/location/backgroundLocation';
+import { hasNativeModule } from '@/lib/nativeCompat';
 
 export const DELIVERY_STATUS_LABEL: Record<DeliveryStatus, string> = {
   searching_rider: 'New order',
@@ -218,6 +220,11 @@ export function formatTime(iso: string | null | undefined): string | null {
 
 /** Camera first (proof of delivery); the library when the camera isn't allowed. */
 export async function takePhoto(): Promise<string | null> {
+  // Optional native module (lib/nativeCompat): an older binary says so instead of crashing.
+  if (!hasNativeModule('ExponentImagePicker')) {
+    toast.error('Photos need the latest version of AHAAR Rider. Please update the app.');
+    return null;
+  }
   const ImagePicker = await import('expo-image-picker');
   const cam = await ImagePicker.requestCameraPermissionsAsync();
   const result = cam.granted

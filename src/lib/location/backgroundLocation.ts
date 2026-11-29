@@ -1,11 +1,31 @@
 import * as Location from 'expo-location';
 import * as SecureStore from 'expo-secure-store';
-import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 
 import { API_BASE_URL, TOKEN_KEY } from '@/lib/api/client';
 import type { LocationPoint } from '@/lib/api/types';
+import { loadOptionalNative } from '@/lib/nativeCompat';
 import { colors } from '@/lib/theme';
+
+/**
+ * expo-task-manager is optional: a dev client built before it was added has
+ * no `ExpoTaskManager` native module, and a top-level import would throw
+ * `Cannot find native module` and kill the app. Without it there is no
+ * background task: SessionEffects falls back to the foreground watcher.
+ */
+const TaskManager = loadOptionalNative<typeof import('expo-task-manager')>('ExpoTaskManager', () =>
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded only when the native module exists
+  require('expo-task-manager'),
+);
+
+/** The binary can run the background location task (expo-task-manager is built in). */
+export function isBackgroundTaskAvailable(): boolean {
+  return TaskManager != null;
+}
+
+if (__DEV__ && !TaskManager && Platform.OS !== 'web') {
+  console.warn('ExpoTaskManager missing from this build — foreground-only tracking; rebuild the dev client');
+}
 
 /**
  * Live rider position while a job is in hand.
@@ -243,6 +263,7 @@ function applyProfile(phase: TrackingPhase): Promise<boolean> {
       activePhase = phase;
       return true;
     }
+    if (!TaskManager) return false;
     try {
       await Location.startLocationUpdatesAsync(LOCATION_TASK, taskOptions(phase));
       activePhase = phase;
@@ -255,7 +276,7 @@ function applyProfile(phase: TrackingPhase): Promise<boolean> {
 }
 
 // Must be defined at module scope, before React renders (imported by the root layout).
-if (!TaskManager.isTaskDefined(LOCATION_TASK)) {
+if (TaskManager && !TaskManager.isTaskDefined(LOCATION_TASK)) {
   TaskManager.defineTask<{ locations: Location.LocationObject[] }>(LOCATION_TASK, async ({ data, error }) => {
     if (error || !data?.locations?.length) return;
     // Started by a previous JS context (headless after a kill): this is the background task.
@@ -271,6 +292,7 @@ if (!TaskManager.isTaskDefined(LOCATION_TASK)) {
 // ─── Public ───────────────────────────────────────────────────────────────
 
 export async function isBackgroundLocationRunning(): Promise<boolean> {
+  if (!TaskManager) return false;
   try {
     return await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK);
   } catch {
@@ -284,6 +306,7 @@ export async function isBackgroundLocationRunning(): Promise<boolean> {
  * plan again (a re-render, a refetch) touches nothing.
  */
 export async function startBackgroundLocation(next: TrackingPlan): Promise<boolean> {
+  if (!TaskManager) return false; // the caller falls back to startForegroundTracking
   await setPlan(next);
   mode = 'background';
   // Same base phase as before: keep `near` if the task already switched to it.
@@ -303,6 +326,7 @@ export async function startForegroundTracking(next: TrackingPlan): Promise<Locat
 
 export async function stopBackgroundLocation(): Promise<void> {
   await serialized(async () => {
+    if (!TaskManager) return;
     try {
       if (await isBackgroundLocationRunning()) {
         await Location.stopLocationUpdatesAsync(LOCATION_TASK);
@@ -320,6 +344,44 @@ export async function stopBackgroundLocation(): Promise<void> {
   activePhase = null;
   mode = null;
   await SecureStore.deleteItemAsync(PLAN_KEY).catch(() => {});
+}
+
+/** Never sooner than this after the last successful send (accept and the start effect fire together). */
+const FIX_NOW_MIN_GAP_MS = 3_000;
+
+/**
+ * One fresh position, sent now, outside the cadence: right after accept and
+ * after every status step, so the customer and dispatch see the rider at
+ * once. Best effort, never throws; offline, the point stays buffered and
+ * goes out with the next fix.
+ */
+let fixInFlight = false;
+export async function sendFixNow(): Promise<void> {
+  if (fixInFlight || Date.now() - lastSentAt < FIX_NOW_MIN_GAP_MS) return;
+  fixInFlight = true;
+  try {
+    const perm = await Location.getForegroundPermissionsAsync();
+    if (!perm.granted) return;
+    const loc =
+      (await Location.getLastKnownPositionAsync({ maxAge: 15_000 })) ??
+      (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
+    if (!loc) return;
+    const p = toPoint(loc);
+    latest = p;
+    lastKept = p;
+    buffer = [...buffer, p].slice(-MAX_POINTS);
+    await flush();
+  } catch {
+    // no fix (GPS off, permission revoked): the regular cadence takes over
+  } finally {
+    fixInFlight = false;
+  }
+}
+
+/** Send whatever is buffered (e.g. points kept while offline) now. Never throws. */
+export async function flushPending(): Promise<void> {
+  if (buffer.length === 0) return;
+  await flush().catch(() => undefined);
 }
 
 export async function hasBackgroundPermission(): Promise<boolean> {

@@ -25,6 +25,13 @@ interface DeliveryAppState {
   /** The explanation screen was shown this session; don't push it again. */
   backgroundPromptShown: boolean;
   markBackgroundPromptShown: () => void;
+  /**
+   * Bumped when location access may have changed (permission granted, GPS
+   * turned on): tracking re-checks and restarts at once instead of waiting
+   * for the next status change or app resume.
+   */
+  locationEpoch: number;
+  bumpLocationEpoch: () => void;
 
   reset: () => void;
 }
@@ -35,6 +42,7 @@ const initialState = {
   incomingOffer: null,
   backgroundLocation: 'unknown' as BackgroundLocationChoice,
   backgroundPromptShown: false,
+  locationEpoch: 0,
 };
 
 export const useDeliveryStore = create<DeliveryAppState>((set) => ({
@@ -48,6 +56,7 @@ export const useDeliveryStore = create<DeliveryAppState>((set) => ({
 
   setBackgroundLocation: (choice) => set({ backgroundLocation: choice }),
   markBackgroundPromptShown: () => set({ backgroundPromptShown: true }),
+  bumpLocationEpoch: () => set((state) => ({ locationEpoch: state.locationEpoch + 1 })),
 
   reset: () => set(initialState),
 }));

@@ -16,24 +16,28 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
  * (`eas env:create --name GOOGLE_MAPS_ANDROID_API_KEY ...`), or in `.env.local`
  * for a local `expo prebuild`.
  */
+const androidMapsKey = process.env.GOOGLE_MAPS_ANDROID_API_KEY?.trim() || undefined;
+const iosMapsKey = process.env.GOOGLE_MAPS_IOS_API_KEY?.trim() || undefined;
+
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: config.name ?? 'ahaar-rider',
   slug: config.slug ?? 'ahaar-rider',
   extra: {
     ...config.extra,
-    // Without a key Android's Google map renders grey, so screens show the
-    // job details without a map. Keep the variable set when running
-    // `expo start` too, or the flag won't match the build.
-    googleMapsAndroid: Boolean(process.env.GOOGLE_MAPS_ANDROID_API_KEY),
+    // True exactly when the react-native-maps plugin below writes the key
+    // into AndroidManifest.xml. DeliveryMap reads this flag from the app
+    // config embedded in the APK (not from Metro's copy), so an APK built
+    // without the key never mounts a Google MapView.
+    googleMapsAndroid: Boolean(androidMapsKey),
   },
   plugins: [
     ...(config.plugins ?? []),
     [
       'react-native-maps',
       {
-        androidGoogleMapsApiKey: process.env.GOOGLE_MAPS_ANDROID_API_KEY,
-        iosGoogleMapsApiKey: process.env.GOOGLE_MAPS_IOS_API_KEY,
+        androidGoogleMapsApiKey: androidMapsKey,
+        iosGoogleMapsApiKey: iosMapsKey,
       },
     ],
   ],

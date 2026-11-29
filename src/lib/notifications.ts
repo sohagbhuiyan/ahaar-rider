@@ -1,8 +1,14 @@
-import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
 import { apiClient } from '@/lib/api/client';
+import { loadOptionalNative } from '@/lib/nativeCompat';
+
+/** Optional native module (lib/nativeCompat): without it, assume a real phone. */
+const Device = loadOptionalNative<typeof import('expo-device')>('ExpoDevice', () =>
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded only when the native module exists
+  require('expo-device'),
+);
 
 /**
  * Android channels (docs/delivery-api.md, "Push sound and channels (v2)").
@@ -168,7 +174,7 @@ async function postToken(token: string): Promise<void> {
 export async function registerDevicePush(): Promise<string | null> {
   // iOS gives an APNs token here, not an FCM one, and the backend sends
   // through FCM only, so there is nothing useful to register on iOS yet.
-  if (Platform.OS !== 'android' || !Device.isDevice) return null;
+  if (Platform.OS !== 'android' || Device?.isDevice === false) return null;
   try {
     // Android 13+ only shows the permission prompt once a channel exists.
     await ensureNotificationChannels();

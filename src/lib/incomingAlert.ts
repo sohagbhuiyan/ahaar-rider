@@ -1,7 +1,18 @@
-import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
+import type { AudioPlayer } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
 import { useEffect } from 'react';
 import { Platform, Vibration } from 'react-native';
+
+import { loadOptionalNative } from '@/lib/nativeCompat';
+
+/**
+ * expo-audio is optional: a binary built without it rings with vibration
+ * only instead of crashing on import (see lib/nativeCompat).
+ */
+const Audio = loadOptionalNative<typeof import('expo-audio')>('ExpoAudio', () =>
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded only when the native module exists
+  require('expo-audio'),
+);
 
 /** Stop ringing after this long even if the rider hasn't answered. */
 export const INCOMING_RING_MS = 30_000;
@@ -14,6 +25,8 @@ const NEW_ORDER_SOUND = require('../../assets/sounds/new_order.wav');
 let audioModeSet = false;
 
 function startSound(): AudioPlayer | null {
+  if (!Audio) return null;
+  const { createAudioPlayer, setAudioModeAsync } = Audio;
   try {
     if (!audioModeSet) {
       audioModeSet = true;

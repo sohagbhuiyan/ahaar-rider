@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { toast } from 'sonner-native';
 
+import { LocationStatusBanner } from '@/components/delivery/LocationStatusBanner';
 import BellIcon from '@/components/icons/BellIcon';
 import { Badge, Button, Card } from '@/components/ui';
 import { extractErrorMessage } from '@/lib/api/client';
@@ -188,6 +189,9 @@ export default function HomeScreen() {
         </View>
 
         <View className="px-5 pt-5 gap-5">
+          {/* GPS off / location denied while a job is in hand */}
+          <LocationStatusBanner />
+
           {/* Online / Offline Shift Status Toggle */}
           <Card className="p-4 bg-surface">
             <View className="flex-row items-center justify-between">

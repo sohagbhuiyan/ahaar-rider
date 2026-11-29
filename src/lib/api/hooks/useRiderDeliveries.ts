@@ -1,7 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import * as Location from 'expo-location';
 import { useIsFocused } from 'expo-router';
 
 import { useAuthStore } from '../../auth/authStore';
+import { isBackgroundTaskAvailable, sendFixNow } from '../../location/backgroundLocation';
+import { useDeliveryStore } from '../../store';
 import { errorData, errorReason } from '../client';
 import { queryKeys } from '../queryKeys';
 import { riderDeliveryService } from '../services/riderDeliveryService';
@@ -51,6 +54,24 @@ function invalidateWork(qc: QC) {
   qc.invalidateQueries({ queryKey: queryKeys.offers.all });
   qc.invalidateQueries({ queryKey: queryKeys.rider.stats() });
   qc.invalidateQueries({ queryKey: queryKeys.rider.me() });
+}
+
+/**
+ * Right after accept: ask for foreground location if it isn't granted yet
+ * (unless the background explainer is about to ask, see SessionEffects), then
+ * send one fix so the customer sees the rider at once. Never throws.
+ */
+async function afterAccept(): Promise<void> {
+  const { backgroundPromptShown, backgroundLocation, bumpLocationEpoch } = useDeliveryStore.getState();
+  const explainerWillAsk = isBackgroundTaskAvailable() && !backgroundPromptShown && backgroundLocation === 'unknown';
+  if (!explainerWillAsk) {
+    const perm = await Location.getForegroundPermissionsAsync().catch(() => null);
+    if (perm && !perm.granted && perm.canAskAgain) {
+      const asked = await Location.requestForegroundPermissionsAsync().catch(() => null);
+      if (asked?.granted) bumpLocationEpoch();
+    }
+  }
+  await sendFixNow();
 }
 
 // ===========================================================================
@@ -129,6 +150,7 @@ export function useStartRun() {
     onSuccess: (run) => {
       qc.setQueryData(queryKeys.deliveries.runsToday(), run);
       invalidateRun(qc);
+      void sendFixNow(); // on the road: the customers see the car at once
     },
     onError: (error, runId) => {
       const progress = errorData<{ progress?: LoadProgress }>(error)?.progress;
@@ -146,7 +168,10 @@ export function useCompleteDelivery(deliveryId: number | string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (formData: FormData) => riderDeliveryService.completeDelivery(deliveryId, formData),
-    onSuccess: () => invalidateRun(qc, deliveryId),
+    onSuccess: () => {
+      invalidateRun(qc, deliveryId);
+      void sendFixNow();
+    },
   });
 }
 
@@ -154,7 +179,10 @@ export function useReportDeliveryIssue(deliveryId: number | string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (formData: FormData) => riderDeliveryService.reportDeliveryIssue(deliveryId, formData),
-    onSuccess: () => invalidateRun(qc, deliveryId),
+    onSuccess: () => {
+      invalidateRun(qc, deliveryId);
+      void sendFixNow();
+    },
   });
 }
 
@@ -212,8 +240,10 @@ export function useAcceptOffer() {
     mutationFn: (orderId: number) => riderDeliveryService.accept(orderId),
     onSuccess: (job, orderId) => {
       removeOfferFromCache(qc, orderId);
+      // Puts the job in queryKeys.activeJob at once: tracking starts from `accepted`.
       storeJob(qc, job);
       invalidateWork(qc);
+      void afterAccept();
     },
     onError: (error, orderId) => {
       const reason = errorReason(error);
@@ -263,6 +293,7 @@ export function useJobStep(orderId: number) {
     onSuccess: (job) => {
       storeJob(qc, job);
       invalidateWork(qc);
+      void sendFixNow(); // the new status and the position arrive together
     },
     onError: (error) => {
       // Someone else moved it (admin unassign, cancel): show the truth.

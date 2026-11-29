@@ -7,6 +7,7 @@ import { toast } from 'sonner-native';
 
 import { DeliveryMap, mapsAvailable, type MapPin } from '@/components/delivery/DeliveryMap';
 import { JobStepper } from '@/components/delivery/JobStepper';
+import { LocationStatusBanner } from '@/components/delivery/LocationStatusBanner';
 import { OfferSummary } from '@/components/delivery/OfferSummary';
 import { RequireSession } from '@/components/session/RequireSession';
 import { Badge, Button, Card, ErrorState, Input, LoadingSpinner, Sheet } from '@/components/ui';
@@ -97,6 +98,8 @@ function OrderScreenContent() {
           />
         ) : null}
       </View>
+      {/* GPS off / location denied while a job is in hand */}
+      <LocationStatusBanner className="mx-5 mt-3" />
       {body}
     </SafeAreaView>
   );

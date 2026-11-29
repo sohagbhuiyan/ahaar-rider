@@ -15,9 +15,12 @@ import type { ActiveJob } from '@/lib/api/types';
 import { useAuthStore } from '@/lib/auth/authStore';
 import { needsTracking, trackingPlan, trackingPlanKey } from '@/lib/delivery';
 import {
+  flushPending,
   hasBackgroundPermission,
+  isBackgroundTaskAvailable,
   metersBetween,
   recordFixes,
+  sendFixNow,
   startBackgroundLocation,
   startForegroundTracking,
   stopBackgroundLocation,
@@ -194,7 +197,8 @@ const RUN_UPDATE_MESSAGE: Record<string, string> = {
 type TrackingMode = 'off' | 'background' | 'foreground';
 
 /**
- * - Job in hand: background task (or, without background permission, a
+ * - Job in hand (bike: from `accepted`): background task (or, without
+ *   background permission or without expo-task-manager in the binary, a
  *   foreground watcher while the app is open) at the delivery phase's
  *   cadence. GPS is reconfigured only when the phase or target changes
  *   (`planKey`), never on a refetch that changes nothing.
@@ -219,7 +223,23 @@ function useDeliveryTracking(enabled: boolean) {
   const promptShown = useDeliveryStore((s) => s.backgroundPromptShown);
   const markPromptShown = useDeliveryStore((s) => s.markBackgroundPromptShown);
   const setBackgroundChoice = useDeliveryStore((s) => s.setBackgroundLocation);
+  // Permission granted / GPS turned on from the banner: re-check at once.
+  const locationEpoch = useDeliveryStore((s) => s.locationEpoch);
   const [mode, setMode] = useState<TrackingMode>('off');
+
+  // Back in the foreground: re-run the start (permission or GPS may have
+  // changed in Settings, the task may have been killed) and send what was
+  // buffered while offline or asleep.
+  const [resumeKey, setResumeKey] = useState(0);
+  useEffect(() => {
+    if (!tracking) return;
+    const sub = AppState.addEventListener('change', (state: AppStateStatus) => {
+      if (state !== 'active') return;
+      setResumeKey((k) => k + 1);
+      flushPending();
+    });
+    return () => sub.remove();
+  }, [tracking]);
 
   // Choose (and start, or move to the new phase) the tracking mode.
   useEffect(() => {
@@ -231,24 +251,29 @@ function useDeliveryTracking(enabled: boolean) {
         if (!cancelled) setMode('off');
         return;
       }
-      if (await hasBackgroundPermission()) {
+      // Without expo-task-manager in the binary there is no background task,
+      // so asking for background permission would gain nothing.
+      const taskAvailable = isBackgroundTaskAvailable();
+      if (taskAvailable && (await hasBackgroundPermission())) {
         if (backgroundChoice !== 'granted') setBackgroundChoice('granted');
         const started = await startBackgroundLocation(current);
         if (!cancelled) setMode(started ? 'background' : 'foreground');
+        sendFixNow(); // throttled: one position as soon as tracking (re)starts
         return;
       }
-      if (!promptShown && backgroundChoice === 'unknown') {
+      if (taskAvailable && !promptShown && backgroundChoice === 'unknown') {
         // Explain first; the screen asks and records the choice, which re-runs this.
         markPromptShown();
         router.push('/location-permission');
         return;
       }
       if (!cancelled) setMode('foreground');
+      sendFixNow();
     })();
     return () => {
       cancelled = true;
     };
-  }, [planKey, backgroundChoice, promptShown, markPromptShown, setBackgroundChoice, router]);
+  }, [planKey, resumeKey, locationEpoch, backgroundChoice, promptShown, markPromptShown, setBackgroundChoice, router]);
 
   // Foreground-only fallback while the app is open: same phases, cadence and heartbeat.
   useEffect(() => {
@@ -263,6 +288,7 @@ function useDeliveryTracking(enabled: boolean) {
       sub = await Location.watchPositionAsync(
         { accuracy: options.accuracy, timeInterval: options.timeInterval, distanceInterval: 0 },
         (loc) => {
+          // Also flushes points buffered while offline once a send is due.
           recordFixes([toPoint(loc)]);
         },
       ).catch(() => null);
@@ -272,7 +298,7 @@ function useDeliveryTracking(enabled: boolean) {
       stopped = true;
       sub?.remove();
     };
-  }, [mode, planKey]);
+  }, [mode, planKey, resumeKey, locationEpoch]);
 
   useIdleBeacon(enabled && isOnline && !tracking);
 }

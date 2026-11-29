@@ -1,91 +1,29 @@
-// Side-effect imports first: the location task must be defined at module
-// scope before anything renders (it can run headless), the notification
-// handler must be set before a push arrives, and the session module registers
-// the axios 401 handler.
-import '@/lib/location/backgroundLocation';
-import '@/lib/notifications';
-import '@/lib/session';
+import type { ComponentType } from 'react';
 
-import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
-import { focusManager, QueryClientProvider } from '@tanstack/react-query';
-import { Stack } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
-import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
-import { AppState, Platform } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { Toaster } from 'sonner-native';
+import { OutdatedBuildScreen } from '@/components/OutdatedBuildScreen';
+import { MISSING_NATIVE_PACKAGES } from '@/lib/nativeCompat';
 
-import { RiderSplash } from '@/components/RiderSplash';
-import { SessionEffects } from '@/components/session/SessionEffects';
-import { queryClient } from '@/lib/api/queryClient';
-import { useAuthStore } from '@/lib/auth/authStore';
-import { colors } from '@/lib/theme';
-import '../global.css';
-
-// `RiderSplash` takes over from the native splash on its first frame and hides it.
-SplashScreen.preventAutoHideAsync().catch(() => undefined);
+/**
+ * Root layout: a native-compat gate in front of the real app (RootApp).
+ *
+ * RootApp's import tree loads the REQUIRED native packages (expo-secure-store,
+ * expo-location, expo-notifications; see lib/nativeCompat) at module scope,
+ * and each throws `Cannot find native module` when the installed dev client
+ * was built before the package was added. A static import would run before
+ * any check, so RootApp is required only once the check passes. Optional
+ * packages (expo-task-manager, expo-audio, expo-camera, ...) never block:
+ * they are loaded guarded at their import sites and degrade instead. RootApp
+ * is still required at module scope, so the background location task (when
+ * the binary has expo-task-manager) is defined before anything renders (it
+ * can run headless).
+ */
+const RootApp: ComponentType | null =
+  MISSING_NATIVE_PACKAGES.length === 0
+    ? // eslint-disable-next-line @typescript-eslint/no-require-imports -- deferred on purpose, see above
+      (require('@/components/RootApp') as typeof import('@/components/RootApp')).RootApp
+    : null;
 
 export default function RootLayout() {
-  const restoreToken = useAuthStore((s) => s.restoreToken);
-
-  // Read the stored token once, before any screen decides where to go.
-  useEffect(() => {
-    restoreToken();
-  }, [restoreToken]);
-
-  // TanStack Query's refetchOnWindowFocus, for app foreground on native.
-  useEffect(() => {
-    if (Platform.OS === 'web') return;
-    const sub = AppState.addEventListener('change', (state) => {
-      focusManager.setFocused(state === 'active');
-    });
-    return () => sub.remove();
-  }, []);
-
-  return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>
-        <QueryClientProvider client={queryClient}>
-          <BottomSheetModalProvider>
-            <StatusBar style="dark" />
-            <Stack
-              screenOptions={{
-                headerShown: false,
-                animation: 'slide_from_right',
-                contentStyle: { backgroundColor: colors.surface.muted },
-              }}
-            >
-              <Stack.Screen name="index" />
-              <Stack.Screen name="application-status" />
-              <Stack.Screen name="document-upload" />
-              <Stack.Screen name="(tabs)" />
-              <Stack.Screen name="order/[id]" />
-              <Stack.Screen name="delivery/[id]" />
-              <Stack.Screen name="notifications" />
-              <Stack.Screen
-                name="location-permission"
-                options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
-              />
-            </Stack>
-
-            <SessionEffects />
-
-            <Toaster
-              position="top-center"
-              offset={60}
-              toastOptions={{
-                style: { backgroundColor: colors.surface.DEFAULT },
-                titleStyle: { color: colors.text.primary, fontWeight: 'bold' },
-                descriptionStyle: { color: colors.text.secondary },
-              }}
-            />
-
-            <RiderSplash />
-          </BottomSheetModalProvider>
-        </QueryClientProvider>
-      </SafeAreaProvider>
-    </GestureHandlerRootView>
-  );
+  if (!RootApp) return <OutdatedBuildScreen missing={MISSING_NATIVE_PACKAGES} />;
+  return <RootApp />;
 }

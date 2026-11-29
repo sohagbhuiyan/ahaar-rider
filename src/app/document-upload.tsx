@@ -1,4 +1,4 @@
-import * as ImagePicker from 'expo-image-picker';
+import type { ImagePickerOptions } from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -17,6 +17,7 @@ import { toast } from 'sonner-native';
 
 import { Badge, Button, Card, DateField, ErrorState, Input } from '@/components/ui';
 import { extractErrorMessage } from '@/lib/api/client';
+import { loadOptionalNative } from '@/lib/nativeCompat';
 import {
   useRiderDocuments,
   useSaveVehicle,
@@ -42,6 +43,12 @@ import { cn } from '@/lib/utils';
 // ───────────────────────────── steps ─────────────────────────────
 
 type StepKey = DocumentType | 'vehicle' | 'review';
+
+/** Optional native module (lib/nativeCompat): an older binary can't pick photos but still opens. */
+const ImagePicker = loadOptionalNative<typeof import('expo-image-picker')>('ExponentImagePicker', () =>
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded only when the native module exists
+  require('expo-image-picker'),
+);
 
 const STEPS: { key: StepKey; short: string }[] = [
   { key: 'iqama', short: 'Iqama' },
@@ -299,6 +306,10 @@ export default function DocumentWizardScreen() {
 
   const pickFile = (type: DocumentType) => {
     const launch = async (source: 'camera' | 'library') => {
+      if (!ImagePicker) {
+        toast.error('Photo upload needs the latest version of AHAAR Rider. Please update the app.');
+        return;
+      }
       try {
         const perm =
           source === 'camera'
@@ -308,7 +319,7 @@ export default function DocumentWizardScreen() {
           toast.error(source === 'camera' ? 'Camera permission is needed.' : 'Photo library permission is needed.');
           return;
         }
-        const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.7 };
+        const options: ImagePickerOptions = { mediaTypes: ['images'], quality: 0.7 };
         const result =
           source === 'camera'
             ? await ImagePicker.launchCameraAsync(options)

@@ -16,6 +16,7 @@ import { toast } from 'sonner-native';
 import { Image } from 'expo-image';
 
 import { BoxScanner, type ScanFeedback } from '@/components/delivery/BoxScanner';
+import { LocationStatusBanner } from '@/components/delivery/LocationStatusBanner';
 import { scanErrorFeedback } from '@/components/delivery/QuickScan';
 import { RequireSession } from '@/components/session/RequireSession';
 import { Badge, Button, Card, ErrorState } from '@/components/ui';
@@ -250,6 +251,9 @@ function DeliveryStopContent() {
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 120 }}
       >
         <View className="gap-4">
+          {/* GPS off / location denied while the route is on the road */}
+          <LocationStatusBanner />
+
           {/* Customer & Location Card */}
           <Card className="p-4 bg-surface">
             <View className="flex-row items-center justify-between pb-3 border-b border-border">
