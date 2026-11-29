@@ -3,6 +3,7 @@ import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 import { toast } from 'sonner-native';
 
 import { IncomingOrderCard } from '@/components/delivery/IncomingOrderCard';
@@ -12,11 +13,13 @@ import { notificationService } from '@/lib/api/services/notificationService';
 import { riderShiftService } from '@/lib/api/services/riderShiftService';
 import type { ActiveJob } from '@/lib/api/types';
 import { useAuthStore } from '@/lib/auth/authStore';
-import { needsTracking } from '@/lib/delivery';
+import { needsTracking, trackingPlan, trackingPlanKey } from '@/lib/delivery';
 import {
   hasBackgroundPermission,
-  queueAndFlush,
+  metersBetween,
+  recordFixes,
   startBackgroundLocation,
+  startForegroundTracking,
   stopBackgroundLocation,
   toPoint,
 } from '@/lib/location/backgroundLocation';
@@ -31,7 +34,9 @@ import {
 } from '@/lib/notifications';
 import { useDeliveryStore } from '@/lib/store';
 
-const IDLE_PING_MS = 30_000;
+/** Online without a job (app open): a point this often, or sooner after IDLE_MOVE_M. */
+const IDLE_BEACON_MS = 150_000;
+const IDLE_MOVE_M = 300;
 
 /**
  * Everything that lives as long as a signed-in session, independent of the
@@ -190,15 +195,25 @@ type TrackingMode = 'off' | 'background' | 'foreground';
 
 /**
  * - Job in hand: background task (or, without background permission, a
- *   foreground watcher while the app is open) streaming batches.
- * - Online, no job: one ping every ~30 s while the app is open.
- * - Offline / signed out: nothing.
+ *   foreground watcher while the app is open) at the delivery phase's
+ *   cadence. GPS is reconfigured only when the phase or target changes
+ *   (`planKey`), never on a refetch that changes nothing.
+ * - Online, no job, app open: one point every ~2.5 min or after ≥ 300 m.
+ * - Offline / signed out / app in the background without a job: nothing.
  */
 function useDeliveryTracking(enabled: boolean) {
   const router = useRouter();
   const isOnline = useAuthStore((s) => Boolean(s.profile?.is_active));
   const { data: job } = useActiveJob({ poll: enabled && isOnline });
-  const tracking = enabled && isOnline && needsTracking(job);
+  const plan = enabled && isOnline ? trackingPlan(job) : null;
+  const planKey = trackingPlanKey(plan);
+  const tracking = plan !== null;
+  // The latest plan for the effects below, which re-run only when planKey changes.
+  // Declared first, so it runs before them in the same commit.
+  const planRef = useRef(plan);
+  useEffect(() => {
+    planRef.current = plan;
+  });
 
   const backgroundChoice = useDeliveryStore((s) => s.backgroundLocation);
   const promptShown = useDeliveryStore((s) => s.backgroundPromptShown);
@@ -206,18 +221,19 @@ function useDeliveryTracking(enabled: boolean) {
   const setBackgroundChoice = useDeliveryStore((s) => s.setBackgroundLocation);
   const [mode, setMode] = useState<TrackingMode>('off');
 
-  // Choose (and start) the tracking mode.
+  // Choose (and start, or move to the new phase) the tracking mode.
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      if (!tracking) {
+      const current = planRef.current;
+      if (!current) {
         await stopBackgroundLocation();
         if (!cancelled) setMode('off');
         return;
       }
       if (await hasBackgroundPermission()) {
         if (backgroundChoice !== 'granted') setBackgroundChoice('granted');
-        const started = await startBackgroundLocation();
+        const started = await startBackgroundLocation(current);
         if (!cancelled) setMode(started ? 'background' : 'foreground');
         return;
       }
@@ -232,20 +248,22 @@ function useDeliveryTracking(enabled: boolean) {
     return () => {
       cancelled = true;
     };
-  }, [tracking, backgroundChoice, promptShown, markPromptShown, setBackgroundChoice, router]);
+  }, [planKey, backgroundChoice, promptShown, markPromptShown, setBackgroundChoice, router]);
 
-  // Foreground-only fallback while the app is open.
+  // Foreground-only fallback while the app is open: same phases, cadence and heartbeat.
   useEffect(() => {
-    if (mode !== 'foreground') return;
+    const current = planRef.current;
+    if (mode !== 'foreground' || !current) return;
     let sub: Location.LocationSubscription | null = null;
     let stopped = false;
     (async () => {
       const perm = await Location.getForegroundPermissionsAsync().catch(() => null);
       if (!perm?.granted || stopped) return;
+      const options = await startForegroundTracking(current);
       sub = await Location.watchPositionAsync(
-        { accuracy: Location.Accuracy.Balanced, timeInterval: 15_000, distanceInterval: 50 },
+        { accuracy: options.accuracy, timeInterval: options.timeInterval, distanceInterval: 0 },
         (loc) => {
-          queueAndFlush([toPoint(loc)]);
+          recordFixes([toPoint(loc)]);
         },
       ).catch(() => null);
       if (stopped) sub?.remove();
@@ -254,32 +272,85 @@ function useDeliveryTracking(enabled: boolean) {
       stopped = true;
       sub?.remove();
     };
-  }, [mode]);
+  }, [mode, planKey]);
 
-  // Idle ping: online without a job.
-  const pinging = useRef(false);
+  useIdleBeacon(enabled && isOnline && !tracking);
+}
+
+/**
+ * Online without a job: the dispatch map and "nearest rider" only need a
+ * rough, recent position. App in the foreground only; a point every
+ * ~2.5 min, or as soon as the rider has moved ≥ 300 m.
+ */
+function useIdleBeacon(active: boolean) {
+  const appActive = useAppActive();
+  const sending = useRef(false);
+  const lastSent = useRef<{ at: number; lat: number; lng: number } | null>(null);
+
   useEffect(() => {
-    if (!enabled || !isOnline || tracking) return;
+    if (!active || !appActive) return;
     let mounted = true;
-    const ping = async () => {
-      if (pinging.current) return;
-      pinging.current = true;
+    let sub: Location.LocationSubscription | null = null;
+
+    const send = async (loc: Location.LocationObject) => {
+      if (sending.current || !mounted) return;
+      sending.current = true;
       try {
-        const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status !== 'granted' || !mounted) return;
-        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-        if (mounted) await riderShiftService.sendLocation([toPoint(loc)]);
+        await riderShiftService.sendLocation([toPoint(loc)]);
+        lastSent.current = { at: Date.now(), lat: loc.coords.latitude, lng: loc.coords.longitude };
       } catch {
         // quiet beacon fail
       } finally {
-        pinging.current = false;
+        sending.current = false;
       }
     };
-    ping();
-    const interval = setInterval(ping, IDLE_PING_MS);
+
+    const tick = async () => {
+      const last = lastSent.current;
+      if (last && Date.now() - last.at < IDLE_BEACON_MS - 5_000) return;
+      try {
+        const loc =
+          (await Location.getLastKnownPositionAsync({ maxAge: 60_000 })) ??
+          (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
+        if (loc) await send(loc);
+      } catch {
+        // no fix right now
+      }
+    };
+
+    (async () => {
+      const perm = await Location.getForegroundPermissionsAsync().catch(() => null);
+      const granted = perm?.granted || (await Location.requestForegroundPermissionsAsync().catch(() => null))?.granted;
+      if (!granted || !mounted) return;
+      tick();
+      // Moved far: report early. The OS filters by distance, so this costs nothing standing still.
+      sub = await Location.watchPositionAsync(
+        { accuracy: Location.Accuracy.Balanced, distanceInterval: IDLE_MOVE_M, timeInterval: 30_000 },
+        (loc) => {
+          const last = lastSent.current;
+          if (!last || metersBetween(last, { lat: loc.coords.latitude, lng: loc.coords.longitude }) >= IDLE_MOVE_M) {
+            send(loc);
+          }
+        },
+      ).catch(() => null);
+      if (!mounted) sub?.remove();
+    })();
+
+    const interval = setInterval(tick, IDLE_BEACON_MS);
     return () => {
       mounted = false;
       clearInterval(interval);
+      sub?.remove();
     };
-  }, [enabled, isOnline, tracking]);
+  }, [active, appActive]);
+}
+
+/** The app is in the foreground (Android reports `unknown` before the first change). */
+function useAppActive(): boolean {
+  const [active, setActive] = useState(AppState.currentState !== 'background');
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state: AppStateStatus) => setActive(state === 'active'));
+    return () => sub.remove();
+  }, []);
+  return active;
 }

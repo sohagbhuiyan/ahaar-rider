@@ -13,15 +13,83 @@ import { colors } from '@/lib/theme';
  * The task runs with the app in the background (Android foreground service,
  * iOS background location) and posts batches to POST /rider/location. It
  * can't use the axios client or React state: it may run headless after the
- * app is killed, so it reads the token from SecureStore itself and keeps
- * failed points in a module-level buffer (lost if the OS kills the JS
- * context; the next fix replaces them anyway).
+ * app is killed, so it reads the token and the tracking plan from SecureStore
+ * itself and keeps unsent points in a module-level buffer (lost if the OS
+ * kills the JS context; the next fix replaces them anyway).
+ *
+ * Cadence follows the delivery phase (see PROFILES):
+ *  - to_pickup   heading to the kitchen: send every 30 s
+ *  - on_the_way  picked up / car on the road: every 15 s
+ *  - near        within 500 m of the customer: every 8 s, unbatched, High accuracy
+ *                (the only phase on GPS-grade accuracy; the others use Balanced)
+ * expo-location is reconfigured only when the phase changes (React on a
+ * status change, or the task itself crossing the 500 m / 800 m line), never
+ * per fix or per API response. Re-registering a running task updates its
+ * options in place: the Android foreground service and its notification stay
+ * up, iOS keeps its background session.
+ *
+ * Stationary heartbeat: the OS is asked for fixes on a timer with no
+ * distance filter, so a rider waiting at the kitchen still produces fixes;
+ * the JS side thins them (only points ≥ 20 m apart are kept) and sends at
+ * least one a minute, which keeps the customer's "last seen" fresh without
+ * a separate timer (JS timers don't run reliably in the background).
  */
 export const LOCATION_TASK = 'ahaar-rider-location';
 
+export type TrackingPhase = 'to_pickup' | 'on_the_way' | 'near';
+
+/** What React knows from the job: the phase from its status, and where the rider is heading. */
+export interface TrackingPlan {
+  phase: 'to_pickup' | 'on_the_way';
+  /** The customer (or the car's next stop); null before pickup. */
+  target: { lat: number; lng: number } | null;
+}
+
+interface Profile {
+  accuracy: Location.Accuracy;
+  /** Android: how often the OS produces a fix. iOS ignores it (no distance filter → about 1 Hz). */
+  timeInterval: number;
+  /** Background only: how long the OS collects fixes before waking the task. */
+  batchMs: number;
+  /** How often the task sends what it has (JS side, both platforms). */
+  sendEveryMs: number;
+}
+
+export const PROFILES: Record<TrackingPhase, Profile> = {
+  // Nobody needs metre precision on the way to the kitchen.
+  to_pickup: { accuracy: Location.Accuracy.Balanced, timeInterval: 15_000, batchMs: 30_000, sendEveryMs: 30_000 },
+  // Balanced (~100 m, network-assisted) is plenty to follow a rider across town and to spot the
+  // 500 m line (exit at 800 m absorbs its jitter); GPS-grade High only for the last stretch.
+  on_the_way: { accuracy: Location.Accuracy.Balanced, timeInterval: 15_000, batchMs: 15_000, sendEveryMs: 15_000 },
+  near: { accuracy: Location.Accuracy.High, timeInterval: 5_000, batchMs: 0, sendEveryMs: 8_000 },
+};
+
+const NEAR_ENTER_M = 500;
+const NEAR_EXIT_M = 800; // hysteresis: GPS jitter at the edge never flips the profile back and forth
+const HEARTBEAT_MS = 60_000;
+const KEEP_MIN_M = 20;
 const MAX_POINTS = 60; // server batch limit
+const PLAN_KEY = 'ahaar.rider.trackingPlan';
+
+let plan: TrackingPlan | null = null;
+let planLoaded = false;
+/** The profile expo-location currently runs with (null: unknown, e.g. after a JS restart). */
+let activePhase: TrackingPhase | null = null;
+/** Background task vs. foreground watcher (no background permission). */
+let mode: 'background' | 'foreground' | null = null;
 let buffer: LocationPoint[] = [];
+let lastKept: LocationPoint | null = null;
+let latest: LocationPoint | null = null;
+let lastSentAt = 0;
 let flushing = false;
+
+/** expo-location calls run one at a time (React and the task may both reconfigure). */
+let chain: Promise<unknown> = Promise.resolve();
+function serialized<T>(fn: () => Promise<T>): Promise<T> {
+  const run = chain.then(fn, fn);
+  chain = run.catch(() => undefined);
+  return run;
+}
 
 export function toPoint(loc: Location.LocationObject): LocationPoint {
   const { latitude, longitude, heading, speed, accuracy } = loc.coords;
@@ -35,14 +103,46 @@ export function toPoint(loc: Location.LocationObject): LocationPoint {
   };
 }
 
+export function metersBetween(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad;
+  const dLng = (b.lng - a.lng) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
 type FlushResult = 'sent' | 'failed' | 'unauthorized' | 'not_tracking' | 'empty';
 
 /**
- * Queue points and send everything buffered, oldest first. Used by the task
- * and by the foreground fallback (app open, no background permission).
+ * Take new fixes (task or foreground watcher) and send when due: the phase's
+ * cadence for movement, or the heartbeat when standing still.
  */
-export async function queueAndFlush(points: LocationPoint[]): Promise<FlushResult> {
-  buffer = [...buffer, ...points].slice(-MAX_POINTS);
+export async function recordFixes(points: LocationPoint[]): Promise<FlushResult> {
+  if (points.length === 0) return 'empty';
+  for (const p of points) {
+    latest = p;
+    if (!lastKept || metersBetween(lastKept, p) >= KEEP_MIN_M) {
+      buffer.push(p);
+      lastKept = p;
+    }
+  }
+  buffer = buffer.slice(-MAX_POINTS);
+
+  await maybeSwitchNear();
+
+  const now = Date.now();
+  const phase = activePhase ?? plan?.phase ?? 'on_the_way';
+  const moved = buffer.length > 0 && now - lastSentAt >= PROFILES[phase].sendEveryMs;
+  const heartbeat = now - lastSentAt >= HEARTBEAT_MS;
+  if (!moved && !heartbeat) return 'empty';
+  if (buffer.length === 0 && latest) buffer.push(latest); // standing still: re-send the freshest fix
+  return flush();
+}
+
+/** @deprecated kept for callers of the old name; same as recordFixes. */
+export const queueAndFlush = recordFixes;
+
+async function flush(): Promise<FlushResult> {
   if (flushing || buffer.length === 0) return 'empty';
   flushing = true;
   const batch = buffer;
@@ -59,7 +159,7 @@ export async function queueAndFlush(points: LocationPoint[]): Promise<FlushResul
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ points: batch }),
+      body: JSON.stringify(batch.length === 1 ? batch[0] : { points: batch }),
     });
     if (res.status === 401) {
       buffer = [];
@@ -71,26 +171,104 @@ export async function queueAndFlush(points: LocationPoint[]): Promise<FlushResul
       return 'failed';
     }
     buffer = buffer.slice(batch.length);
+    lastSentAt = Date.now();
     const json = (await res.json().catch(() => null)) as { data?: { tracking?: boolean } } | null;
     return json?.data?.tracking === false ? 'not_tracking' : 'sent';
   } catch {
-    return 'failed'; // offline: keep buffering (capped)
+    return 'failed'; // offline: keep buffering (capped), retry on the next fix
   } finally {
     flushing = false;
   }
+}
+
+// ─── Phase ────────────────────────────────────────────────────────────────
+
+async function currentPlan(): Promise<TrackingPlan | null> {
+  if (!planLoaded) {
+    planLoaded = true;
+    try {
+      const raw = await SecureStore.getItemAsync(PLAN_KEY);
+      if (raw && !plan) plan = JSON.parse(raw) as TrackingPlan;
+    } catch {
+      // no plan: the phase stays as it is
+    }
+  }
+  return plan;
+}
+
+async function setPlan(next: TrackingPlan): Promise<void> {
+  const changed = JSON.stringify(next) !== JSON.stringify(plan);
+  plan = next;
+  planLoaded = true;
+  if (changed) {
+    // Persisted for a headless restart (app killed mid-delivery).
+    await SecureStore.setItemAsync(PLAN_KEY, JSON.stringify(next)).catch(() => {});
+  }
+}
+
+/** Within 500 m of the target: switch to `near`; back out past 800 m. */
+async function maybeSwitchNear(): Promise<void> {
+  const p = await currentPlan();
+  if (!p || p.phase !== 'on_the_way' || !p.target || !latest) return;
+  const distance = metersBetween(latest, p.target);
+  const want: TrackingPhase =
+    activePhase === 'near' ? (distance > NEAR_EXIT_M ? 'on_the_way' : 'near') : distance < NEAR_ENTER_M ? 'near' : 'on_the_way';
+  if (want !== activePhase) await applyProfile(want);
+}
+
+function taskOptions(phase: TrackingPhase): Location.LocationTaskOptions {
+  const profile = PROFILES[phase];
+  return {
+    accuracy: profile.accuracy,
+    timeInterval: profile.timeInterval,
+    distanceInterval: 0, // fixes even standing still: the heartbeat depends on it
+    deferredUpdatesInterval: profile.batchMs,
+    pausesUpdatesAutomatically: false,
+    activityType: Location.ActivityType.AutomotiveNavigation,
+    showsBackgroundLocationIndicator: true,
+    // Identical in every phase, so Android never restarts the service or its notification.
+    foregroundService: {
+      notificationTitle: 'Delivering order…',
+      notificationBody: 'AHAAR is sharing your location with the kitchen and the customer.',
+      notificationColor: colors.brand[500],
+      killServiceOnDestroy: false,
+    },
+  };
+}
+
+/** Run expo-location with a phase's profile. In foreground mode only the send cadence changes. */
+function applyProfile(phase: TrackingPhase): Promise<boolean> {
+  return serialized(async () => {
+    if (mode !== 'background') {
+      activePhase = phase;
+      return true;
+    }
+    try {
+      await Location.startLocationUpdatesAsync(LOCATION_TASK, taskOptions(phase));
+      activePhase = phase;
+      return true;
+    } catch {
+      // Expo Go (no background services on Android), or permission revoked.
+      return false;
+    }
+  });
 }
 
 // Must be defined at module scope, before React renders (imported by the root layout).
 if (!TaskManager.isTaskDefined(LOCATION_TASK)) {
   TaskManager.defineTask<{ locations: Location.LocationObject[] }>(LOCATION_TASK, async ({ data, error }) => {
     if (error || !data?.locations?.length) return;
-    const result = await queueAndFlush(data.locations.map(toPoint));
+    // Started by a previous JS context (headless after a kill): this is the background task.
+    if (mode === null) mode = 'background';
+    const result = await recordFixes(data.locations.map(toPoint));
     // Signed out, or the server says no job is in hand: stop the service.
     if (result === 'unauthorized' || result === 'not_tracking') {
       await stopBackgroundLocation();
     }
   });
 }
+
+// ─── Public ───────────────────────────────────────────────────────────────
 
 export async function isBackgroundLocationRunning(): Promise<boolean> {
   try {
@@ -100,41 +278,48 @@ export async function isBackgroundLocationRunning(): Promise<boolean> {
   }
 }
 
-/** Needs foreground + background permission already granted. Idempotent. */
-export async function startBackgroundLocation(): Promise<boolean> {
-  try {
-    if (await isBackgroundLocationRunning()) return true;
-    await Location.startLocationUpdatesAsync(LOCATION_TASK, {
-      accuracy: Location.Accuracy.Balanced,
-      timeInterval: 15_000,
-      distanceInterval: 50,
-      deferredUpdatesInterval: 15_000,
-      pausesUpdatesAutomatically: false,
-      activityType: Location.ActivityType.AutomotiveNavigation,
-      showsBackgroundLocationIndicator: true,
-      foregroundService: {
-        notificationTitle: 'Delivering order…',
-        notificationBody: 'AHAAR is sharing your location with the kitchen and the customer.',
-        notificationColor: colors.brand[500],
-        killServiceOnDestroy: false,
-      },
-    });
-    return true;
-  } catch {
-    // Expo Go (no background services on Android), or permission revoked.
-    return false;
-  }
+/**
+ * Start the background task, or move it to the plan's phase. Needs
+ * foreground + background permission already granted. Idempotent: the same
+ * plan again (a re-render, a refetch) touches nothing.
+ */
+export async function startBackgroundLocation(next: TrackingPlan): Promise<boolean> {
+  await setPlan(next);
+  mode = 'background';
+  // Same base phase as before: keep `near` if the task already switched to it.
+  const phase: TrackingPhase = next.phase === 'on_the_way' && activePhase === 'near' ? 'near' : next.phase;
+  if (activePhase === phase && (await isBackgroundLocationRunning())) return true;
+  return applyProfile(phase);
+}
+
+/** Foreground fallback (no background permission): same cadence and heartbeat, while the app is open. */
+export async function startForegroundTracking(next: TrackingPlan): Promise<Location.LocationTaskOptions> {
+  await setPlan(next);
+  mode = 'foreground';
+  // Same rule as the background task: a status re-render never undoes `near`.
+  if (!(next.phase === 'on_the_way' && activePhase === 'near')) activePhase = next.phase;
+  return taskOptions(next.phase);
 }
 
 export async function stopBackgroundLocation(): Promise<void> {
-  try {
-    if (await isBackgroundLocationRunning()) {
-      await Location.stopLocationUpdatesAsync(LOCATION_TASK);
+  await serialized(async () => {
+    try {
+      if (await isBackgroundLocationRunning()) {
+        await Location.stopLocationUpdatesAsync(LOCATION_TASK);
+      }
+    } catch {
+      // not running
     }
-  } catch {
-    // not running
-  }
+  });
   buffer = [];
+  lastKept = null;
+  latest = null;
+  lastSentAt = 0;
+  plan = null;
+  planLoaded = true;
+  activePhase = null;
+  mode = null;
+  await SecureStore.deleteItemAsync(PLAN_KEY).catch(() => {});
 }
 
 export async function hasBackgroundPermission(): Promise<boolean> {

@@ -4,6 +4,7 @@ import { Linking } from 'react-native';
 import type { BadgeVariant } from '@/components/ui';
 import { errorReason, extractErrorMessage } from '@/lib/api/client';
 import type { ActiveJob, CarRunStop, DeliveryStatus, DispatchReason, Job, PodType, RunStatus, WrongRunHint } from '@/lib/api/types';
+import type { TrackingPlan } from '@/lib/location/backgroundLocation';
 
 export const DELIVERY_STATUS_LABEL: Record<DeliveryStatus, string> = {
   searching_rider: 'New order',
@@ -111,6 +112,41 @@ export function needsTracking(job: ActiveJob | undefined): boolean {
   if (!job) return false;
   if (job.kind === 'order') return BIKE_TRACKING.includes(job.delivery_status);
   return job.status === 'dispatched';
+}
+
+/**
+ * The tracking phase and target for the background task, derived from the
+ * job's status only. Callers key effects on `trackingPlanKey`, so a refetch
+ * that changes nothing never reconfigures GPS.
+ */
+export function trackingPlan(job: ActiveJob | undefined): TrackingPlan | null {
+  if (!job || !needsTracking(job)) return null;
+  if (job.kind === 'order') {
+    if (job.delivery_status === 'accepted' || job.delivery_status === 'heading_to_pickup') {
+      return { phase: 'to_pickup', target: null };
+    }
+    const a = job.address;
+    return {
+      phase: 'on_the_way',
+      target: a?.lat != null && a?.lng != null ? { lat: Number(a.lat), lng: Number(a.lng) } : null,
+    };
+  }
+  // Car: the next stop still to deliver.
+  const next = [...job.stops]
+    .filter((s) => !isStopFinal(s.status))
+    .sort((x, y) => x.stop_sequence - y.stop_sequence)[0];
+  const a = next?.address;
+  return {
+    phase: 'on_the_way',
+    target: a?.lat != null && a?.lng != null ? { lat: Number(a.lat), lng: Number(a.lng) } : null,
+  };
+}
+
+/** Stable identity of a plan (≈1 m precision) for effect dependencies. */
+export function trackingPlanKey(plan: TrackingPlan | null): string {
+  if (!plan) return 'off';
+  const t = plan.target ? `${plan.target.lat.toFixed(5)},${plan.target.lng.toFixed(5)}` : '-';
+  return `${plan.phase}@${t}`;
 }
 
 /** Where the bike rider is heading now: the kitchen before pickup, the customer after. */
