@@ -110,7 +110,9 @@ export type DispatchReason =
   | 'wrong_package'
   | 'load_incomplete'
   | 'run_not_ready'
-  | 'app_update_required';
+  | 'app_update_required'
+  // Bike doorstep: "customer unreachable" before arrive + calls + wait (data = the handoff).
+  | 'unreachable_too_soon';
 
 /** GET /rider/branches (public, registration form). */
 export interface PublicBranch {
@@ -153,6 +155,7 @@ export type JobAction =
   | 'heading_to_pickup'
   | 'pickup'
   | 'on_the_way'
+  | 'arrived'
   | 'complete'
   | 'report_issue';
 
@@ -211,6 +214,43 @@ export interface Job extends Offer {
   accepted_at: string | null;
   picked_up_at: string | null;
   failed_reason: string | null;
+  /** When "I've arrived" was pressed (newer APIs). */
+  arrived_at?: string | null;
+  failed_reason_code?: FailReasonCode | null;
+  /** The report-issue choices, in display order (newer APIs). */
+  issue_reasons?: IssueReason[];
+  /** Doorstep progress while picked_up / on_the_way, else null. */
+  handoff?: Handoff | null;
+}
+
+/** POST /rider/orders/{id}/report-issue `reason_code` (backend App\Services\Cod\FailReason). */
+export type FailReasonCode =
+  | 'customer_unreachable'
+  | 'customer_refused'
+  | 'wrong_address'
+  | 'order_damaged'
+  | 'kitchen_not_ready'
+  | 'vehicle_problem'
+  | 'other';
+
+export interface IssueReason {
+  code: FailReasonCode;
+  label: string;
+}
+
+export type ContactChannel = 'call' | 'whatsapp' | 'sms';
+
+/** What the rider still has to do before "customer unreachable" is accepted (backend CodHandoff). */
+export interface Handoff {
+  arrived_at: string | null;
+  /** Logged in-app calls (WhatsApp / SMS don't count). */
+  calls: number;
+  min_calls: number;
+  wait_minutes: number;
+  /** arrived_at + wait_minutes. */
+  ready_at: string | null;
+  can_report_unreachable: boolean;
+  missing: ('arrive' | 'calls' | 'wait')[];
 }
 
 export interface DeliveryAddress {

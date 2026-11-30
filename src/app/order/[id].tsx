@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Platform, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { toast } from 'sonner-native';
 
@@ -11,10 +11,10 @@ import { LocationStatusBanner } from '@/components/delivery/LocationStatusBanner
 import { OfferSummary } from '@/components/delivery/OfferSummary';
 import { RequireSession } from '@/components/session/RequireSession';
 import { Badge, Button, Card, ErrorState, Input, LoadingSpinner, Sheet } from '@/components/ui';
-import { errorReason } from '@/lib/api/client';
-import { useAcceptOffer, useDeclineOffer, useJobStep, useOrder } from '@/lib/api/hooks/useRiderDeliveries';
+import { errorReason, extractErrorMessage } from '@/lib/api/client';
+import { useAcceptOffer, useDeclineOffer, useJobStep, useLogContact, useOrder } from '@/lib/api/hooks/useRiderDeliveries';
 import { isJob } from '@/lib/api/services/riderDeliveryService';
-import type { Job, Offer, PodType } from '@/lib/api/types';
+import type { ContactChannel, FailReasonCode, Handoff, Job, Offer, PodType } from '@/lib/api/types';
 import {
   actionErrorMessage,
   appendCoords,
@@ -24,16 +24,55 @@ import {
   DELIVERY_STATUS_VARIANT,
   formatTime,
   jobTarget,
+  knownCoords,
   openDirections,
+  openLink,
   photoPart,
   POD_OPTIONS,
-  smsPhone,
   takePhoto,
 } from '@/lib/delivery';
+import {
+  callsMadeLabel,
+  canReportUnreachable,
+  contactMessage,
+  contactUrl,
+  formatClock,
+  formatCountdown,
+  issuePayload,
+  issueReasons,
+  unreachableChecklist,
+  waitRemainingMs,
+} from '@/lib/doorstep';
+import { normalizePhone } from '@/lib/phone';
 import { colors } from '@/lib/theme';
 import { cn, displayCurrency, formatMoney } from '@/lib/utils';
 
 const FINAL = ['delivered', 'failed', 'cancelled'];
+
+/**
+ * `Date.now()` for the door countdown: re-renders every second from "I've arrived"
+ * until `ready_at`, then stops.
+ */
+function useDoorClock(handoff: Handoff | null | undefined, enabled = true): number {
+  const readyMs = handoff?.arrived_at && handoff.ready_at ? Date.parse(handoff.ready_at) : NaN;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!enabled || Number.isNaN(readyMs)) return;
+    let interval: ReturnType<typeof setInterval> | undefined;
+    const tick = () => {
+      const n = Date.now();
+      setNow(n);
+      if (n >= readyMs && interval) clearInterval(interval);
+    };
+    const first = setTimeout(tick, 0);
+    interval = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(interval);
+    };
+  }, [enabled, readyMs]);
+  return now;
+}
 
 export default function OrderScreen() {
   return (
@@ -225,7 +264,54 @@ function JobView({ job, refreshing, onRefresh }: { job: Job; refreshing: boolean
   const beforePickup = ['accepted', 'heading_to_pickup'].includes(job.delivery_status);
   const target = jobTarget(job);
   const cash = job.cash_to_collect != null && job.cash_to_collect > 0 ? job.cash_to_collect : null;
+  const cashText = cash ? formatMoney(cash, job.currency) : null;
   const pending = step.isPending ? step.variables?.action : null;
+  const handoff = isFinal ? null : (job.handoff ?? null);
+  const now = useDoorClock(handoff);
+  // The first of these the server offers is the big button; the rest are secondary.
+  const primary = (['on_the_way', 'arrived', 'complete'] as const).find((a) => actions.has(a));
+
+  // A position the phone already has, refreshed while at the door, so a contact
+  // log goes out at once (never waits for GPS before the dialer opens).
+  const coordsRef = useRef<{ lat?: number; lng?: number }>({});
+  const atDoor = handoff != null;
+  useEffect(() => {
+    if (!atDoor) return;
+    let alive = true;
+    const load = () =>
+      knownCoords().then((c) => {
+        if (alive && c.lat != null) coordsRef.current = c;
+      });
+    void load();
+    const t = setInterval(load, 30_000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [atDoor]);
+
+  const logContact = useLogContact(job.order_id);
+  const contact = (channel: ContactChannel) => {
+    const raw = job.customer.phone;
+    if (!raw) return;
+    const phone = normalizePhone(raw) ?? raw;
+    // Log first (fire-and-forget; offline it simply fails), then open the app.
+    if (atDoor) logContact.mutate({ channel, coords: coordsRef.current });
+    const message = channel === 'call' ? null : contactMessage(job.order_id, cashText);
+    openLink(contactUrl(channel, phone, message, Platform.OS));
+  };
+
+  /** "I've arrived": tells the customer and starts the wait. Uses a known position only. */
+  const arrive = async () => {
+    const coords = await knownCoords();
+    step.mutate(
+      { action: 'arrived', coords },
+      {
+        onSuccess: () => toast.success('The customer has been told you are at the door.'),
+        onError: (err) => toast.error(actionErrorMessage(err)),
+      },
+    );
+  };
 
   const pins: MapPin[] = [];
   if (job.branch?.lat != null && job.branch?.lng != null) {
@@ -301,22 +387,29 @@ function JobView({ job, refreshing, onRefresh }: { job: Job; refreshing: boolean
               </View>
             </Card>
           ) : (
-            <CustomerCard job={job} onNavigate={() => openDirections({ lat: target?.lat, lng: target?.lng, query: job.address.line1 })} />
+            <CustomerCard
+              job={job}
+              handoff={handoff}
+              onContact={contact}
+              onNavigate={() => openDirections({ lat: target?.lat, lng: target?.lng, query: job.address.line1 })}
+            />
           )
         ) : null}
+
+        {handoff ? <DoorCard handoff={handoff} now={now} /> : null}
 
         {!mapsAvailable() && !isFinal ? (
           <Text className="text-[11px] text-center text-text-muted">Map preview needs a Google Maps key in this build. Navigate opens Google Maps.</Text>
         ) : null}
 
         {/* Cash */}
-        {cash && !isFinal ? (
-          <Card className="flex-row items-center justify-between bg-warning-soft border-warning/30">
-            <View>
-              <Text className="text-xs font-bold uppercase tracking-wider text-warning">Collect cash</Text>
-              <Text className="text-xs text-text-secondary mt-0.5">Cash on delivery</Text>
-            </View>
-            <Text className="text-xl font-black text-text-primary">{formatMoney(cash, job.currency)}</Text>
+        {cashText && !isFinal ? (
+          <Card className="gap-1 bg-warning-soft border-2 border-warning">
+            <Text className="text-xs font-bold uppercase tracking-wider text-warning">💵 Cash on delivery</Text>
+            <Text className="text-2xl font-black text-text-primary" accessibilityRole="header">
+              Collect {cashText} cash
+            </Text>
+            <Text className="text-xs text-text-secondary">Count the cash before you hand over the bag.</Text>
           </Card>
         ) : null}
 
@@ -369,6 +462,13 @@ function JobView({ job, refreshing, onRefresh }: { job: Job; refreshing: boolean
       {/* Step buttons: only what the server allows next. */}
       {!isFinal && job.next_actions.length > 0 ? (
         <View className="gap-2 border-t border-border bg-surface px-5 pt-3 pb-6">
+          {/* The amount stays in sight right above "Mark as delivered". */}
+          {cashText && actions.has('complete') ? (
+            <View className="flex-row items-center justify-center gap-2 rounded-2xl bg-warning-soft border border-warning px-4 py-2">
+              <Text>💵</Text>
+              <Text className="text-base font-black text-text-primary">Collect {cashText} cash</Text>
+            </View>
+          ) : null}
           {actions.has('heading_to_pickup') ? (
             <Button
               label="I'm heading to the kitchen"
@@ -388,11 +488,22 @@ function JobView({ job, refreshing, onRefresh }: { job: Job; refreshing: boolean
               onPress={() => advance('on_the_way')}
             />
           ) : null}
+          {actions.has('arrived') ? (
+            <Button
+              label="I've arrived"
+              left={<Text>📍</Text>}
+              variant={primary === 'arrived' ? 'primary' : 'secondary'}
+              size={primary === 'arrived' ? 'lg' : 'md'}
+              isLoading={pending === 'arrived'}
+              disabled={step.isPending}
+              onPress={arrive}
+            />
+          ) : null}
           {actions.has('complete') ? (
             <Button
               label="Mark as delivered"
-              variant={actions.has('on_the_way') ? 'secondary' : 'primary'}
-              size={actions.has('on_the_way') ? 'md' : 'lg'}
+              variant={primary === 'complete' ? 'primary' : 'secondary'}
+              size={primary === 'complete' ? 'lg' : 'md'}
               disabled={step.isPending}
               onPress={() => setCompleteOpen(true)}
             />
@@ -404,12 +515,30 @@ function JobView({ job, refreshing, onRefresh }: { job: Job; refreshing: boolean
       ) : null}
 
       <CompleteSheet job={job} open={completeOpen} onClose={() => setCompleteOpen(false)} step={step} />
-      <IssueSheet open={issueOpen} onClose={() => setIssueOpen(false)} step={step} />
+      <IssueSheet job={job} open={issueOpen} onClose={() => setIssueOpen(false)} step={step} />
     </>
   );
 }
 
-function CustomerCard({ job, compact = false, onNavigate }: { job: Job; compact?: boolean; onNavigate?: () => void }) {
+function CustomerCard({
+  job,
+  compact = false,
+  handoff = null,
+  onNavigate,
+  onContact,
+}: {
+  job: Job;
+  compact?: boolean;
+  handoff?: Handoff | null;
+  onNavigate?: () => void;
+  /** Logs the attempt (at the door) and opens the dialer / WhatsApp / SMS. */
+  onContact?: (channel: ContactChannel) => void;
+}) {
+  const noPhone = !job.customer.phone;
+  const contact = (channel: ContactChannel) => {
+    if (onContact) onContact(channel);
+    else if (channel === 'call') callPhone(job.customer.phone);
+  };
   const a = job.address;
   const detail = [a.building_number && `Building ${a.building_number}`, a.line2, a.area, a.city].filter(Boolean).join(' · ');
   return (
@@ -430,15 +559,63 @@ function CustomerCard({ job, compact = false, onNavigate }: { job: Job; compact?
           <Text className="text-xs text-text-secondary mt-0.5">{a.instructions}</Text>
         </View>
       ) : null}
+      {!compact && onNavigate ? (
+        <Button label="Navigate" size="md" left={<Text>🧭</Text>} onPress={onNavigate} />
+      ) : null}
       {!compact ? (
-        <View className="flex-row gap-2">
-          {onNavigate ? (
-            <Button label="Navigate" size="md" fullWidth={false} className="flex-1" left={<Text>🧭</Text>} onPress={onNavigate} />
+        <View className="gap-1.5">
+          <View className="flex-row gap-2">
+            <Button label="Call" variant="outline" size="md" fullWidth={false} className="flex-1 px-2" left={<Text>📞</Text>} disabled={noPhone} onPress={() => contact('call')} />
+            {onContact ? (
+              <Button label="WhatsApp" variant="outline" size="md" fullWidth={false} className="flex-1 px-2" left={<Text>💬</Text>} disabled={noPhone} onPress={() => contact('whatsapp')} />
+            ) : null}
+            {onContact ? (
+              <Button label="SMS" variant="outline" size="md" fullWidth={false} className="flex-1 px-2" left={<Text>✉️</Text>} disabled={noPhone} onPress={() => contact('sms')} />
+            ) : null}
+          </View>
+          {handoff && handoff.min_calls > 0 ? (
+            <Text className={cn('text-xs font-semibold', handoff.calls >= handoff.min_calls ? 'text-success' : 'text-text-secondary')}>
+              {callsMadeLabel(handoff)}
+              <Text className="font-normal text-text-muted">  · only calls from this screen count</Text>
+            </Text>
           ) : null}
-          <Button label="Call" variant="outline" size="md" fullWidth={false} className="px-4" disabled={!job.customer.phone} onPress={() => callPhone(job.customer.phone)} />
-          <Button label="SMS" variant="outline" size="md" fullWidth={false} className="px-4" disabled={!job.customer.phone} onPress={() => smsPhone(job.customer.phone)} />
         </View>
       ) : null}
+    </Card>
+  );
+}
+
+/** At the customer's address: when "I've arrived" was pressed and how long is left to wait. */
+function DoorCard({ handoff, now }: { handoff: Handoff; now: number }) {
+  if (!handoff.arrived_at) {
+    return (
+      <Card className="gap-1 bg-info-soft border-info/20">
+        <Text className="text-sm font-bold text-info">At the address?</Text>
+        <Text className="text-xs text-text-secondary">
+          Tap &quot;I&apos;ve arrived&quot; below. The customer is told you are at the door.
+        </Text>
+      </Card>
+    );
+  }
+  const since = formatClock(handoff.arrived_at);
+  const left = waitRemainingMs(handoff.ready_at, now);
+  return (
+    <Card className="gap-1 border-info/30">
+      <View className="flex-row items-center justify-between">
+        <Text className="text-base font-black text-text-primary">📍 At the door{since ? ` since ${since}` : ''}</Text>
+        {left != null && left > 0 ? (
+          <Text className="text-lg font-black text-info" style={{ fontVariant: ['tabular-nums'] }} accessibilityLabel={`Wait ${formatCountdown(left)}`}>
+            {formatCountdown(left)}
+          </Text>
+        ) : null}
+      </View>
+      <Text className="text-xs text-text-secondary">
+        {left != null && left > 0
+          ? 'The customer has been told. Call them if they do not come out.'
+          : canReportUnreachable(handoff, now)
+            ? 'Still no answer? You can now report the customer unreachable.'
+            : 'Still no answer? Call the customer from this screen first.'}
+      </Text>
     </Card>
   );
 }
@@ -579,33 +756,63 @@ function CompleteSheet({ job, open, onClose, step }: { job: Job; open: boolean; 
   );
 }
 
-const ISSUE_REASONS = [
-  'Customer not reachable',
-  'Wrong or incomplete address',
-  'Customer refused the order',
-  'Order damaged or spilled',
-  'Kitchen order not ready / missing',
-  'Vehicle problem or accident',
-];
+/** What is still missing before "customer not reachable" can be reported. */
+function UnreachableChecklist({ handoff, now }: { handoff: Handoff; now: number }) {
+  return (
+    <View className="gap-1 rounded-xl bg-surface-muted border border-border px-3 py-2">
+      <Text className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Before you can report this</Text>
+      {unreachableChecklist(handoff, now).map((item) => (
+        <View key={item.key} className="flex-row items-center gap-2">
+          <Text className={cn('text-xs font-black', item.done ? 'text-success' : 'text-text-muted')}>{item.done ? '✓' : '○'}</Text>
+          <Text
+            className={cn('text-xs', item.done ? 'text-text-muted line-through' : 'font-semibold text-text-primary')}
+            style={item.key === 'wait' ? { fontVariant: ['tabular-nums'] } : undefined}
+          >
+            {item.label}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
 
-function IssueSheet({ open, onClose, step }: { open: boolean; onClose: () => void; step: StepMutation }) {
-  const [reason, setReason] = useState(ISSUE_REASONS[0]);
+function IssueSheet({ job, open, onClose, step }: { job: Job; open: boolean; onClose: () => void; step: StepMutation }) {
+  const reasons = useMemo(() => issueReasons(job.issue_reasons), [job.issue_reasons]);
+  const [picked, setPicked] = useState<FailReasonCode | null>(null);
   const [notes, setNotes] = useState('');
   const [photo, setPhoto] = useState<string | null>(null);
 
+  const handoff = FINAL.includes(job.delivery_status) ? null : (job.handoff ?? null);
+  const now = useDoorClock(handoff, open);
+  const unreachableOk = canReportUnreachable(handoff, now);
+  const hasCash = job.cash_to_collect != null && job.cash_to_collect > 0;
+  // A choice that is no longer allowed (the server refused it) is dropped.
+  const code = picked === 'customer_unreachable' && !unreachableOk ? null : picked;
+  const selected = reasons.find((r) => r.code === code) ?? null;
+
   const submit = () => {
+    const built = issuePayload(selected, notes);
+    if (!built.ok) {
+      toast.error(built.error);
+      return;
+    }
     const form = new FormData();
-    const full = notes.trim() ? `${reason}: ${notes.trim()}` : reason;
-    form.append('reason', full.slice(0, 255));
+    form.append('reason_code', built.payload.reason_code);
+    if (built.payload.reason) form.append('reason', built.payload.reason);
     if (photo) form.append('photo', photoPart(photo));
     step.mutate(
       { action: 'report_issue', formData: form },
       {
         onSuccess: () => {
           onClose();
+          setPicked(null);
+          setNotes('');
+          setPhoto(null);
           toast.warning('Problem reported. Dispatch has been told.');
         },
-        onError: (err) => toast.error(actionErrorMessage(err)),
+        // `unreachable_too_soon`: the server's own message; useJobStep refreshes the job.
+        onError: (err) =>
+          toast.error(errorReason(err) === 'unreachable_too_soon' ? extractErrorMessage(err) : actionErrorMessage(err)),
       },
     );
   };
@@ -622,23 +829,48 @@ function IssueSheet({ open, onClose, step }: { open: boolean; onClose: () => voi
           size="lg"
           variant="destructive"
           isLoading={step.isPending && step.variables?.action === 'report_issue'}
+          disabled={!selected || (selected.code === 'other' && !notes.trim())}
           onPress={submit}
         />
       }
     >
       <View className="gap-2 py-2">
-        {ISSUE_REASONS.map((r) => (
-          <Pressable
-            key={r}
-            onPress={() => setReason(r)}
-            accessibilityRole="radio"
-            accessibilityState={{ selected: reason === r }}
-            className={cn('rounded-xl border p-3', reason === r ? 'border-danger bg-danger-soft' : 'border-border bg-surface')}
-          >
-            <Text className={cn('text-sm font-bold', reason === r ? 'text-danger' : 'text-text-primary')}>{r}</Text>
-          </Pressable>
-        ))}
-        <Input label="Details (optional)" value={notes} onChangeText={setNotes} multiline maxLength={200} containerClassName="mt-2" />
+        {reasons.map((r) => {
+          const isUnreachable = r.code === 'customer_unreachable';
+          const blocked = isUnreachable && !unreachableOk;
+          const on = code === r.code;
+          return (
+            <View key={r.code} className="gap-1.5">
+              <Pressable
+                onPress={() => setPicked(r.code)}
+                disabled={blocked}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: on, disabled: blocked }}
+                className={cn(
+                  'rounded-xl border p-3',
+                  on ? 'border-danger bg-danger-soft' : 'border-border bg-surface',
+                  blocked && 'opacity-50',
+                )}
+              >
+                <Text className={cn('text-sm font-bold', on ? 'text-danger' : 'text-text-primary')}>{r.label}</Text>
+              </Pressable>
+              {isUnreachable && blocked && handoff ? <UnreachableChecklist handoff={handoff} now={now} /> : null}
+              {isUnreachable && hasCash ? (
+                <Text className="px-1 text-[11px] text-text-muted">
+                  On a cash order, every &quot;customer not reachable&quot; report is reviewed by the team.
+                </Text>
+              ) : null}
+            </View>
+          );
+        })}
+        <Input
+          label={code === 'other' ? 'What happened? (required)' : 'Details (optional)'}
+          value={notes}
+          onChangeText={setNotes}
+          multiline
+          maxLength={200}
+          containerClassName="mt-2"
+        />
         <View className="mt-2">
           <PhotoPicker uri={photo} onChange={setPhoto} />
         </View>

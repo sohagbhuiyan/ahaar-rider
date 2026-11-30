@@ -196,6 +196,26 @@ export async function currentCoords(): Promise<{ lat?: number; lng?: number }> {
   }
 }
 
+/**
+ * The position the phone already has (last known, up to 5 min old), or nothing.
+ * Never prompts and never waits for a fresh fix: for "I've arrived" and contact logs.
+ */
+export async function knownCoords(): Promise<{ lat?: number; lng?: number }> {
+  try {
+    const perm = await Location.getForegroundPermissionsAsync();
+    if (!perm.granted) return {};
+    const loc = await Location.getLastKnownPositionAsync({ maxAge: 5 * 60_000 });
+    return loc ? { lat: loc.coords.latitude, lng: loc.coords.longitude } : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Open a tel: / sms: / wa.me link; says so when nothing can handle it. */
+export function openLink(url: string) {
+  Linking.openURL(url).catch(() => toast.error('Could not open that app on this phone.'));
+}
+
 /** A picked image as a multipart file part. */
 export function photoPart(uri: string) {
   const name = uri.split('/').pop() || 'photo.jpg';

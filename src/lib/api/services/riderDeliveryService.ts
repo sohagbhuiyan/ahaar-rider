@@ -1,5 +1,5 @@
 import { apiClient, multipartConfig } from '../client';
-import type { ActiveJob, CarRun, CarRunStop, Job, LoadResult, Offer, QuickScan, RiderStats } from '../types';
+import type { ActiveJob, CarRun, CarRunStop, ContactChannel, Handoff, Job, LoadResult, Offer, QuickScan, RiderStats } from '../types';
 
 type Coords = { lat?: number; lng?: number };
 
@@ -132,6 +132,21 @@ export const riderDeliveryService = {
     return data.data;
   },
 
+  /** At the door: starts the wait and tells the customer. Idempotent: the first press counts. */
+  arrived: async (orderId: number, coords: Coords = {}): Promise<Job> => {
+    const { data } = await apiClient.post<{ data: Job }>(`/rider/orders/${orderId}/arrived`, coords);
+    return data.data;
+  },
+
+  /** Log a call / WhatsApp / SMS started from the app (the evidence behind "customer unreachable"). */
+  logContact: async (orderId: number, channel: ContactChannel, coords: Coords = {}): Promise<Handoff | null> => {
+    const { data } = await apiClient.post<{ data: { handoff: Handoff | null } }>(
+      `/rider/orders/${orderId}/contact-attempts`,
+      { channel, ...coords },
+    );
+    return data.data?.handoff ?? null;
+  },
+
   /** Multipart `{ pod_type, photo?, cash_collected?, lat?, lng? }`. */
   complete: async (orderId: number, formData: FormData): Promise<Job> => {
     const { data } = await apiClient.post<{ data: Job }>(
@@ -142,7 +157,10 @@ export const riderDeliveryService = {
     return data.data;
   },
 
-  /** Multipart `{ reason, photo? }`; the job ends as `failed`. */
+  /**
+   * Multipart `{ reason_code, reason?, photo? }` (`reason` required for `other`); the job ends as `failed`.
+   * `customer_unreachable` after pickup is 422 `unreachable_too_soon` (data = the handoff) until arrived + called + waited.
+   */
   reportIssue: async (orderId: number, formData: FormData): Promise<Job> => {
     const { data } = await apiClient.post<{ data: Job }>(
       `/rider/orders/${orderId}/report-issue`,

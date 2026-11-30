@@ -8,7 +8,7 @@ import { useDeliveryStore } from '../../store';
 import { errorData, errorReason } from '../client';
 import { queryKeys } from '../queryKeys';
 import { riderDeliveryService } from '../services/riderDeliveryService';
-import type { ActiveJob, CarRun, Job, LoadProgress, Offer } from '../types';
+import type { ActiveJob, CarRun, ContactChannel, Handoff, Job, LoadProgress, Offer } from '../types';
 
 const ACTIVE_JOB_POLL_MS = 20_000;
 const OFFERS_POLL_MS = 10_000;
@@ -274,6 +274,7 @@ export type JobStep =
   | { action: 'heading_to_pickup'; coords?: Coords }
   | { action: 'pickup'; coords?: Coords }
   | { action: 'on_the_way'; coords?: Coords }
+  | { action: 'arrived'; coords?: Coords }
   | { action: 'complete'; formData: FormData }
   | { action: 'report_issue'; formData: FormData };
 
@@ -281,6 +282,7 @@ function runStep(orderId: number, step: JobStep): Promise<Job> {
   if (step.action === 'heading_to_pickup') return riderDeliveryService.headingToPickup(orderId, step.coords);
   if (step.action === 'pickup') return riderDeliveryService.pickup(orderId, step.coords);
   if (step.action === 'on_the_way') return riderDeliveryService.onTheWay(orderId, step.coords);
+  if (step.action === 'arrived') return riderDeliveryService.arrived(orderId, step.coords);
   if (step.action === 'complete') return riderDeliveryService.complete(orderId, step.formData);
   return riderDeliveryService.reportIssue(orderId, step.formData);
 }
@@ -302,6 +304,35 @@ export function useJobStep(orderId: number) {
         qc.invalidateQueries({ queryKey: queryKeys.orders.detail(orderId) });
         qc.invalidateQueries({ queryKey: queryKeys.activeJob });
       }
+      // "Customer unreachable" too early: show the server's checklist now, then the full truth.
+      if (reason === 'unreachable_too_soon') {
+        const handoff = errorData<Handoff>(error);
+        if (handoff) storeHandoff(qc, orderId, handoff);
+        qc.invalidateQueries({ queryKey: queryKeys.orders.detail(orderId) });
+      }
     },
+  });
+}
+
+/** Put a fresh doorstep status on the cached job. */
+function storeHandoff(qc: QC, orderId: number, handoff: Handoff) {
+  qc.setQueryData<Offer | Job>(queryKeys.orders.detail(orderId), (cur) =>
+    cur && (cur as Job).kind === 'order' ? { ...(cur as Job), handoff } : cur,
+  );
+}
+
+/**
+ * Log a call / WhatsApp / SMS before the link opens. Fire-and-forget: the screen never
+ * waits on it, and an offline failure is silent (the link still opens).
+ */
+export function useLogContact(orderId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ channel, coords }: { channel: ContactChannel; coords?: Coords }) =>
+      riderDeliveryService.logContact(orderId, channel, coords),
+    onSuccess: (handoff) => {
+      if (handoff) storeHandoff(qc, orderId, handoff);
+    },
+    retry: false,
   });
 }
