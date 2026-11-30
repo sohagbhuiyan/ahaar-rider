@@ -64,7 +64,8 @@ export function RootApp() {
               <Stack.Screen name="application-status" />
               <Stack.Screen name="document-upload" />
               <Stack.Screen name="(tabs)" />
-              <Stack.Screen name="order/[id]" />
+              <Stack.Screen name="order/[id]/index" />
+              <Stack.Screen name="order/[id]/chat" />
               <Stack.Screen name="delivery/[id]" />
               <Stack.Screen name="notifications" />
               <Stack.Screen

@@ -5,6 +5,7 @@ import { Platform, Pressable, RefreshControl, ScrollView, Text, View } from 'rea
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { toast } from 'sonner-native';
 
+import { ChatButton } from '@/components/delivery/ChatButton';
 import { DeliveryMap, mapsAvailable, type MapPin } from '@/components/delivery/DeliveryMap';
 import { JobStepper } from '@/components/delivery/JobStepper';
 import { LocationStatusBanner } from '@/components/delivery/LocationStatusBanner';
@@ -290,6 +291,9 @@ function JobView({ job, refreshing, onRefresh }: { job: Job; refreshing: boolean
     };
   }, [atDoor]);
 
+  // Bike jobs only: `chat` is null when there is no chat (car routes never have one).
+  const openChat = job.chat ? () => router.push(`/order/${job.order_id}/chat`) : undefined;
+
   const logContact = useLogContact(job.order_id);
   const contact = (channel: ContactChannel) => {
     const raw = job.customer.phone;
@@ -356,7 +360,7 @@ function JobView({ job, refreshing, onRefresh }: { job: Job; refreshing: boolean
           <JobStepper status={job.delivery_status} />
         </Card>
 
-        {isFinal ? <FinalCard job={job} onDone={() => router.replace('/(tabs)')} /> : null}
+        {isFinal ? <FinalCard job={job} onDone={() => router.replace('/(tabs)')} onChat={openChat} /> : null}
 
         {!isFinal ? <DeliveryMap pins={pins} /> : null}
 
@@ -391,6 +395,7 @@ function JobView({ job, refreshing, onRefresh }: { job: Job; refreshing: boolean
               job={job}
               handoff={handoff}
               onContact={contact}
+              onChat={openChat}
               onNavigate={() => openDirections({ lat: target?.lat, lng: target?.lng, query: job.address.line1 })}
             />
           )
@@ -456,7 +461,7 @@ function JobView({ job, refreshing, onRefresh }: { job: Job; refreshing: boolean
           </Card>
         ) : null}
 
-        {beforePickup && !isFinal ? <CustomerCard job={job} compact /> : null}
+        {beforePickup && !isFinal ? <CustomerCard job={job} compact onChat={openChat} /> : null}
       </ScrollView>
 
       {/* Step buttons: only what the server allows next. */}
@@ -526,6 +531,7 @@ function CustomerCard({
   handoff = null,
   onNavigate,
   onContact,
+  onChat,
 }: {
   job: Job;
   compact?: boolean;
@@ -533,6 +539,8 @@ function CustomerCard({
   onNavigate?: () => void;
   /** Logs the attempt (at the door) and opens the dialer / WhatsApp / SMS. */
   onContact?: (channel: ContactChannel) => void;
+  /** Opens the customer chat; only passed when the job has one. */
+  onChat?: () => void;
 }) {
   const noPhone = !job.customer.phone;
   const contact = (channel: ContactChannel) => {
@@ -562,6 +570,7 @@ function CustomerCard({
       {!compact && onNavigate ? (
         <Button label="Navigate" size="md" left={<Text>🧭</Text>} onPress={onNavigate} />
       ) : null}
+      {job.chat && onChat ? <ChatButton chat={job.chat} onPress={onChat} /> : null}
       {!compact ? (
         <View className="gap-1.5">
           <View className="flex-row gap-2">
@@ -620,7 +629,7 @@ function DoorCard({ handoff, now }: { handoff: Handoff; now: number }) {
   );
 }
 
-function FinalCard({ job, onDone }: { job: Job; onDone: () => void }) {
+function FinalCard({ job, onDone, onChat }: { job: Job; onDone: () => void; onChat?: () => void }) {
   const delivered = job.delivery_status === 'delivered';
   const failed = job.delivery_status === 'failed';
   return (
@@ -639,6 +648,8 @@ function FinalCard({ job, onDone }: { job: Job; onDone: () => void }) {
       {job.pod.pod_photo_url ? (
         <Image source={{ uri: job.pod.pod_photo_url }} style={{ height: 160, borderRadius: 12 }} contentFit="cover" />
       ) : null}
+      {/* Read-only for a while after the end (the server drops `chat` once it closes). */}
+      {job.chat && onChat ? <ChatButton chat={job.chat} onPress={onChat} className="mt-2" /> : null}
       <Button label="Back to home" variant="outline" size="md" className="mt-2 bg-surface" onPress={onDone} />
     </Card>
   );

@@ -112,7 +112,9 @@ export type DispatchReason =
   | 'run_not_ready'
   | 'app_update_required'
   // Bike doorstep: "customer unreachable" before arrive + calls + wait (data = the handoff).
-  | 'unreachable_too_soon';
+  | 'unreachable_too_soon'
+  // Delivery chat (docs/chat-api.md).
+  | ChatReason;
 
 /** GET /rider/branches (public, registration form). */
 export interface PublicBranch {
@@ -221,7 +223,76 @@ export interface Job extends Offer {
   issue_reasons?: IssueReason[];
   /** Doorstep progress while picked_up / on_the_way, else null. */
   handoff?: Handoff | null;
+  /** Customer chat badge (newer APIs). `null`: no chat on this order, hide the button. */
+  chat?: ChatSummary | null;
 }
+
+// ---------------------------------------------------------------------------
+// Delivery chat (ahaar-backend docs/chat-api.md)
+// ---------------------------------------------------------------------------
+
+/** `unavailable` → `open` → `read_only` (15 min after the end, until `closes_at`) → `closed`. */
+export type ChatState = 'unavailable' | 'open' | 'read_only' | 'closed';
+
+/** Stable chat error `reason`s (backend App\Services\Chat\ChatException). */
+export type ChatReason =
+  | 'not_participant'
+  | 'chat_unavailable'
+  | 'chat_read_only'
+  | 'chat_closed'
+  | 'rate_limited'
+  | 'invalid_message';
+
+/** `data.chat` on GET /rider/orders/{id}: the badge, without opening the thread. */
+export interface ChatSummary {
+  state: ChatState;
+  can_send: boolean;
+  unread: number;
+  closes_at: string | null;
+  poll_seconds: number;
+}
+
+export interface ChatMessage {
+  id: number;
+  mine: boolean;
+  sender_role: 'customer' | 'rider';
+  kind: 'text' | 'template';
+  /** Ready to show: a quick reply is already in the reader's language. */
+  text: string;
+  template_code: string | null;
+  client_id: string | null;
+  created_at: string | null;
+}
+
+export interface ChatTemplate {
+  code: string;
+  text: string;
+}
+
+export interface ChatMeta {
+  state: ChatState;
+  can_send: boolean;
+  closes_at: string | null;
+  poll_seconds: number;
+  max_length: number;
+  my_role: 'customer' | 'rider';
+  /** Every message of mine with `id <= other_last_read_id` has been read. */
+  other_last_read_id: number | null;
+  counterpart: { role: 'customer' | 'rider'; name: string | null };
+  /** This rider's own quick replies, already translated. */
+  templates: ChatTemplate[];
+}
+
+/** GET /rider/orders/{id}/chat: messages oldest first (after `after_id`), capped at 100. */
+export interface ChatThread {
+  messages: ChatMessage[];
+  meta: ChatMeta;
+}
+
+/** POST /rider/orders/{id}/chat: free text or a quick reply, always with a `client_id`. */
+export type ChatSendPayload =
+  | { body: string; client_id: string }
+  | { template_code: string; client_id: string };
 
 /** POST /rider/orders/{id}/report-issue `reason_code` (backend App\Services\Cod\FailReason). */
 export type FailReasonCode =

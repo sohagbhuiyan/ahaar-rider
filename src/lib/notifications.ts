@@ -2,6 +2,7 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
 import { apiClient } from '@/lib/api/client';
+import { isChatOpen } from '@/lib/chatPresence';
 import { loadOptionalNative } from '@/lib/nativeCompat';
 
 /** Optional native module (lib/nativeCompat): without it, assume a real phone. */
@@ -33,7 +34,9 @@ export type PushType =
   | 'job.updated'
   | 'run.assigned'
   | 'run.ready'
-  | 'run.updated';
+  | 'run.updated'
+  /** Customer chat (docs/chat-api.md): never in the inbox, collapsed per order. */
+  | 'chat.message';
 
 /** The push `data` block: strings only. */
 export interface PushData {
@@ -41,6 +44,8 @@ export interface PushData {
   order_id?: string;
   run_id?: string;
   delivery_id?: string;
+  /** `chat.message` only. */
+  message_id?: string;
   reason?: string;
 }
 
@@ -53,10 +58,12 @@ export function isSilentPush(type: string | undefined | null): boolean {
 
 // Every non-silent push shows the heads-up banner, plays the channel sound and
 // sets the badge, including while the app is open. For `offer.*` the
-// incoming-order card is raised on top by SessionEffects.
+// incoming-order card is raised on top by SessionEffects. A `chat.message` for the
+// chat already on screen is not shown: SessionEffects refreshes that chat instead.
 Notifications.setNotificationHandler({
   handleNotification: async (notification) => {
-    const show = !isSilentPush(pushData(notification).type);
+    const data = pushData(notification);
+    const show = !isSilentPush(data.type) && !(data.type === 'chat.message' && isChatOpen(Number(data.order_id) || null));
     return {
       shouldShowBanner: show,
       shouldShowList: show,
@@ -97,6 +104,8 @@ export function routeForNotification(target: NotificationTarget): string | null 
     case 'offer.taken':
     case 'job.cancelled':
       return '/(tabs)/orders';
+    case 'chat.message':
+      return orderId ? `/order/${orderId}/chat` : null;
     case 'run.assigned':
     case 'run.ready':
     case 'run.updated':

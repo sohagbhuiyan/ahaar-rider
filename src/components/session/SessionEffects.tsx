@@ -13,6 +13,7 @@ import { notificationService } from '@/lib/api/services/notificationService';
 import { riderShiftService } from '@/lib/api/services/riderShiftService';
 import type { ActiveJob } from '@/lib/api/types';
 import { useAuthStore } from '@/lib/auth/authStore';
+import { refreshOpenChat } from '@/lib/chatPresence';
 import { needsTracking, trackingPlan, trackingPlanKey } from '@/lib/delivery';
 import {
   flushPending,
@@ -36,6 +37,7 @@ import {
   setAppBadge,
 } from '@/lib/notifications';
 import { useDeliveryStore } from '@/lib/store';
+import { useAppActive } from '@/lib/useAppActive';
 
 /** Online without a job (app open): a point this often, or sooner after IDLE_MOVE_M. */
 const IDLE_BEACON_MS = 150_000;
@@ -95,6 +97,14 @@ function usePushHandling(enabled: boolean) {
     const sub = Notifications.addNotificationReceivedListener((notification) => {
       const data = pushData(notification);
       const orderId = Number(data.order_id) || null;
+      // Chat messages never reach the inbox. That chat on screen: just refresh it (the
+      // handler showed no banner). Elsewhere: refresh the job for its unread badge.
+      if (data.type === 'chat.message') {
+        if (orderId && !refreshOpenChat(orderId)) {
+          qc.invalidateQueries({ queryKey: queryKeys.orders.detail(orderId) });
+        }
+        return;
+      }
       // Anything that reaches the inbox moves the bell.
       qc.invalidateQueries({ queryKey: queryKeys.notifications.all });
 
@@ -160,7 +170,10 @@ function usePushHandling(enabled: boolean) {
       // The push carries its inbox row id: opening it counts as reading it.
       const inboxId = (response.notification.request.content.data as { notification_id?: unknown } | undefined)?.notification_id;
       if (typeof inboxId === 'string' && inboxId) notificationService.markRead(inboxId).catch(() => {});
-      const href = routeForNotification(pushData(response.notification));
+      const data = pushData(response.notification);
+      // That chat is already on screen: refresh it rather than stacking a second copy.
+      if (data.type === 'chat.message' && refreshOpenChat(Number(data.order_id) || null)) return;
+      const href = routeForNotification(data);
       qc.invalidateQueries({ queryKey: queryKeys.notifications.all });
       if (href) router.push(href as never);
     };
@@ -369,14 +382,4 @@ function useIdleBeacon(active: boolean) {
       sub?.remove();
     };
   }, [active, appActive]);
-}
-
-/** The app is in the foreground (Android reports `unknown` before the first change). */
-function useAppActive(): boolean {
-  const [active, setActive] = useState(AppState.currentState !== 'background');
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (state: AppStateStatus) => setActive(state === 'active'));
-    return () => sub.remove();
-  }, []);
-  return active;
 }
