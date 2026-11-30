@@ -9,16 +9,20 @@ export function cn(...inputs: ClassValue[]) {
 export const CURRENCY_CODE = 'SAR';
 
 /**
- * Format money for display in the Rider App.
- * Always Saudi Riyal (SAR). If a caller or backend payload passes 'EUR' or undefined,
- * it is safely normalized to 'SAR'.
+ * Resolve the currency to display. The backend reports SAR; a missing/blank code falls back to SAR,
+ * and legacy rows that still say 'EUR' (written before the SAR switch) are shown as SAR too.
  */
+export function displayCurrency(currency?: string | null): string {
+  const code = currency?.trim().toUpperCase();
+  return !code || code === 'EUR' ? CURRENCY_CODE : code;
+}
+
+/** Format money for display in the Rider App, e.g. `SAR 12.50` (see {@link displayCurrency}). */
 export function formatMoney(
   amount: number | string | null | undefined,
-  currency: string = CURRENCY_CODE
+  currency?: string | null
 ): string {
   const num = typeof amount === 'string' ? parseFloat(amount) : (amount ?? 0);
   const safe = Number.isFinite(num) ? num : 0;
-  const resolved = (!currency || currency === 'EUR' || currency.trim() === '') ? CURRENCY_CODE : currency;
-  return `${resolved} ${safe.toFixed(2)}`;
+  return `${displayCurrency(currency)} ${safe.toFixed(2)}`;
 }

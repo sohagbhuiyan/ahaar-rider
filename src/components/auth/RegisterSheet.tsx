@@ -5,17 +5,21 @@ import { ActivityIndicator, Pressable, Text, View, type TextInput } from 'react-
 import { toast } from 'sonner-native';
 import { z } from 'zod';
 
-import { Button, Input, PasswordInput, Sheet } from '@/components/ui';
+import { Button, Input, PasswordInput, PhoneInput, Sheet } from '@/components/ui';
 import { extractErrorMessage } from '@/lib/api/client';
 import { useRegister } from '@/lib/api/hooks/useRiderAuth';
 import { useBranches } from '@/lib/api/hooks/useRiderShift';
+import { normalizePhone } from '@/lib/phone';
 import { colors } from '@/lib/theme';
 
 const schema = z
   .object({
     name: z.string().min(2, 'Enter your full name').max(120),
     email: z.string().min(1, 'Email is required').email('Enter a valid email'),
-    phone: z.string().min(8, 'Enter a valid phone number (min 8 digits)'),
+    phone: z
+      .string()
+      .min(1, 'Phone number is required')
+      .refine((v) => normalizePhone(v) !== null, 'Enter a valid phone number for the selected country'),
     branch_id: z.number().int().positive('Please select your delivery branch'),
     password: z.string().min(8, 'Password must be at least 8 characters'),
     password_confirmation: z.string().min(1, 'Confirm your password'),
@@ -71,7 +75,9 @@ export function RegisterSheet({ open, onClose, onOpenLogin }: Props) {
 
   const onSubmit = (values: FormValues) => {
     setErrorMsg(null);
-    registerMutation.mutate(values, {
+    // PhoneInput already emits E.164; normalize once more so only E.164 is ever submitted.
+    const payload = { ...values, phone: normalizePhone(values.phone) ?? values.phone };
+    registerMutation.mutate(payload, {
       onSuccess: () => {
         toast.success('Registration submitted for initial review!');
         handleClose();
@@ -163,15 +169,13 @@ export function RegisterSheet({ open, onClose, onOpenLogin }: Props) {
           control={control}
           name="phone"
           render={({ field: { onChange, onBlur, value }, fieldState: { error } }) => (
-            <Input
+            <PhoneInput
               ref={phoneRef}
               label="Phone Number"
-              placeholder="e.g. +966501234567"
               value={value}
               onChangeText={onChange}
               onBlur={onBlur}
               error={error?.message}
-              keyboardType="phone-pad"
               returnKeyType="next"
               onSubmitEditing={() => passwordRef.current?.focus()}
             />

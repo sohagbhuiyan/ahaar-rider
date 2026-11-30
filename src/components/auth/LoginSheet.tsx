@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { Button, Input, PasswordInput, Sheet } from '@/components/ui';
 import { extractErrorMessage } from '@/lib/api/client';
 import { useLogin } from '@/lib/api/hooks/useRiderAuth';
+import { normalizePhone } from '@/lib/phone';
 
 const schema = z.object({
   login: z.string().min(1, 'Email or phone number is required'),
@@ -41,7 +42,11 @@ export function LoginSheet({ open, onClose, onOpenRegister }: Props) {
 
   const onSubmit = (values: FormValues) => {
     setErrorMsg(null);
-    loginMutation.mutate(values, {
+    // One field for email or phone. A phone is sent as E.164 when it parses (legacy rules, no picker);
+    // otherwise as typed — the backend also matches legacy stored numbers, so never block on it here.
+    const login = values.login.trim();
+    const payload = { ...values, login: login.includes('@') ? login : (normalizePhone(login) ?? login) };
+    loginMutation.mutate(payload, {
       onSuccess: (data) => {
         toast.success(`Welcome back, ${data.user.name}`);
         handleClose();

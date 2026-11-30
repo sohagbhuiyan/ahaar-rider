@@ -15,6 +15,7 @@ import { Badge, Button, Card } from '@/components/ui';
 import { useLogout, useRiderMe } from '@/lib/api/hooks/useRiderAuth';
 import { useRiderDocuments } from '@/lib/api/hooks/useRiderDocuments';
 import { useAuthStore } from '@/lib/auth/authStore';
+import { formatPhoneDisplay } from '@/lib/phone';
 import { colors } from '@/lib/theme';
 
 export default function ProfileScreen() {
@@ -90,7 +91,9 @@ export default function ProfileScreen() {
 
               <View className="ml-4 flex-1">
                 <Text className="text-xl font-black text-white">{user?.name || 'Rider'}</Text>
-                <Text className="text-xs text-white/80 mt-0.5">{user?.phone || ''}</Text>
+                <Text className="text-xs text-white/80 mt-0.5" style={{ writingDirection: 'ltr' }}>
+                  {formatPhoneDisplay(user?.phone)}
+                </Text>
                 <Text className="text-xs text-white/70">{user?.email || ''}</Text>
               </View>
 

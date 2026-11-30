@@ -1,7 +1,7 @@
 import { BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import { cssInterop } from 'nativewind';
 import { forwardRef, useRef } from 'react';
-import { Text, TextInput, View, type TextInputProps } from 'react-native';
+import { Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 
 import { colors } from '@/lib/theme';
 import { cn } from '@/lib/utils';
@@ -18,6 +18,8 @@ interface Props extends TextInputProps {
   right?: React.ReactNode;
   containerClassName?: string;
   className?: string;
+  /** Style for the bordered row holding left / field / right (e.g. `direction: 'ltr'` for phone numbers). */
+  rowStyle?: StyleProp<ViewStyle>;
 }
 
 export const Input = forwardRef<TextInput, Props>(function Input(
@@ -29,6 +31,7 @@ export const Input = forwardRef<TextInput, Props>(function Input(
     right,
     containerClassName,
     className,
+    rowStyle,
     editable = true,
     onFocus,
     onBlur,
@@ -62,6 +65,7 @@ export const Input = forwardRef<TextInput, Props>(function Input(
           hasError ? 'border-danger' : 'border-border',
           !editable && 'bg-surface-muted opacity-70',
         )}
+        style={rowStyle}
       >
         {left}
 

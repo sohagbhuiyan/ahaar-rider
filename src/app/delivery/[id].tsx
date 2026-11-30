@@ -40,6 +40,7 @@ import {
   takePhoto,
 } from '@/lib/delivery';
 import type { PodType } from '@/lib/api/types';
+import { formatPhoneDisplay } from '@/lib/phone';
 import { colors } from '@/lib/theme';
 
 export default function DeliveryStopScreen() {
@@ -265,7 +266,12 @@ function DeliveryStopContent() {
                   {delivery.customer_name}
                 </Text>
                 <Text className="text-xs text-text-secondary">
-                  📞 {delivery.customer_phone || 'Number protected'}
+                  📞{' '}
+                  {delivery.customer_phone ? (
+                    <Text style={{ writingDirection: 'ltr' }}>{formatPhoneDisplay(delivery.customer_phone)}</Text>
+                  ) : (
+                    'Number protected'
+                  )}
                 </Text>
               </View>
 

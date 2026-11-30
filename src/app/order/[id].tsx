@@ -31,7 +31,7 @@ import {
   takePhoto,
 } from '@/lib/delivery';
 import { colors } from '@/lib/theme';
-import { CURRENCY_CODE, cn, formatMoney } from '@/lib/utils';
+import { cn, displayCurrency, formatMoney } from '@/lib/utils';
 
 const FINAL = ['delivered', 'failed', 'cancelled'];
 
@@ -565,7 +565,7 @@ function CompleteSheet({ job, open, onClose, step }: { job: Job; open: boolean; 
 
         {cashDue != null ? (
           <Input
-            label={`Cash collected (${!job.currency || job.currency === 'EUR' ? CURRENCY_CODE : job.currency})`}
+            label={`Cash collected (${displayCurrency(job.currency)})`}
             value={cash}
             onChangeText={(v) => setCash(v.replace(/[^\d.]/g, ''))}
             keyboardType="decimal-pad"
