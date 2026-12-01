@@ -129,7 +129,7 @@ function OrderScreenContent() {
         </Pressable>
         <View className="flex-1">
           <Text className="text-xs font-bold uppercase tracking-wider text-brand-700">Instant order</Text>
-          <Text className="text-lg font-black text-text-primary">Order #{orderId}</Text>
+          <Text className="text-lg font-black text-text-primary">Order #{data?.order_number ?? orderId}</Text>
         </View>
         {data ? (
           <Badge

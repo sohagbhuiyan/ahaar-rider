@@ -254,7 +254,7 @@ export default function HomeScreen() {
                   variant={DELIVERY_STATUS_VARIANT[bikeJob.delivery_status]}
                 />
               </View>
-              <Text className="mt-1 text-lg font-black text-text-primary">Order #{bikeJob.order_id}</Text>
+              <Text className="mt-1 text-lg font-black text-text-primary">Order #{bikeJob.order_number ?? bikeJob.order_id}</Text>
               <Text className="text-xs font-bold text-brand-700 mt-1">Continue delivery →</Text>
             </Card>
           ) : null}

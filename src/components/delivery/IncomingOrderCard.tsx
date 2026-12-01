@@ -100,7 +100,7 @@ export function IncomingOrderCard() {
             <Text className="text-xs font-bold uppercase tracking-wider text-brand-700">
               {incoming.assigned ? 'Assigned to you' : 'New order nearby'}
             </Text>
-            <Text className="text-2xl font-black text-text-primary">Order #{orderId}</Text>
+            <Text className="text-2xl font-black text-text-primary">Order #{data?.order_number ?? orderId}</Text>
           </View>
           <Badge label={incoming.assigned ? 'ASSIGNED' : 'NEW'} variant={incoming.assigned ? 'info' : 'brand'} />
         </View>

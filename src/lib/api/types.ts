@@ -166,6 +166,8 @@ export type PodType = 'handed_to_customer' | 'doorstep' | 'reception' | 'securit
 /** An instant order open to this rider (no customer identity). */
 export interface Offer {
   order_id: number;
+  /** YYMMDD-NNN — the number on the bag and the kitchen ticket (e.g. 261201-001). */
+  order_number?: string | null;
   delivery_status: DeliveryStatus;
   assigned_to_you: boolean;
   branch: JobBranch | null;
@@ -445,6 +447,8 @@ export interface RiderStats {
   recent: {
     kind: 'order' | 'delivery';
     id: number;
+    /** YYMMDD-NNN for an order. */
+    order_number?: string | null;
     status: string;
     area: string | null;
     branch: string | null;
@@ -473,6 +477,7 @@ export interface AppNotification {
   title: string | null;
   body: string | null;
   order_id: number | null;
+  order_number?: string | null;
   delivery_id: number | null;
   run_id: number | null;
   status: string | null;

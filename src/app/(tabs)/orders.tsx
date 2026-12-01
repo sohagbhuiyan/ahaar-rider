@@ -149,7 +149,7 @@ function ActiveJobCard({ job, onPress }: { job: Job; onPress: () => void }) {
         <Text className="text-xs font-bold uppercase tracking-wider text-brand-700">Your active delivery</Text>
         <Badge label={DELIVERY_STATUS_LABEL[job.delivery_status]} variant={DELIVERY_STATUS_VARIANT[job.delivery_status]} />
       </View>
-      <Text className="text-lg font-black text-text-primary">Order #{job.order_id}</Text>
+      <Text className="text-lg font-black text-text-primary">Order #{job.order_number ?? job.order_id}</Text>
       <Text className="text-xs text-text-secondary">
         {job.branch?.name ?? 'Kitchen'} → {job.address.area ?? job.drop.area ?? 'Customer'}
       </Text>
@@ -174,7 +174,7 @@ function OfferCard({
   return (
     <Card onPress={onOpen} className={cn('gap-3', offer.assigned_to_you && 'border-info/40')}>
       <View className="flex-row items-center justify-between">
-        <Text className="text-xs font-bold text-brand-700">ORDER #{offer.order_id}</Text>
+        <Text className="text-xs font-bold text-brand-700">ORDER #{offer.order_number ?? offer.order_id}</Text>
         {offer.assigned_to_you ? <Badge label="ASSIGNED TO YOU" variant="info" /> : <Badge label="NEW" variant="brand" />}
       </View>
       <OfferSummary offer={offer} compact />

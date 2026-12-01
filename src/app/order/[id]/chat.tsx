@@ -149,7 +149,7 @@ function OrderChatContent() {
             <Text className="text-lg font-black text-text-primary" numberOfLines={1}>
               {name}
             </Text>
-            <Text className="text-xs font-bold text-text-muted">Order #{orderId}</Text>
+            <Text className="text-xs font-bold text-text-muted">Order #{order?.order_number ?? orderId}</Text>
           </View>
           {badge ? <Badge label={badge} variant="muted" /> : null}
         </View>
