@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { logout } from '../../session';
+import { deleteAccount, logout } from '../../session';
 import { useAuthStore } from '../../auth/authStore';
 import { queryKeys } from '../queryKeys';
 import { riderAuthService } from '../services/riderAuthService';
@@ -59,4 +59,9 @@ export function useRegister() {
 /** POST /rider/auth/logout, then the full local clean-up (always, even offline). */
 export function useLogout() {
   return useMutation({ mutationFn: logout });
+}
+
+/** POST /rider/me/delete with the password; on success the session is wiped and the app returns to the gateway. */
+export function useDeleteAccount() {
+  return useMutation({ mutationFn: deleteAccount });
 }

@@ -45,6 +45,16 @@ export async function logout(): Promise<void> {
   }
 }
 
+/**
+ * Delete the account on the server, then wipe this phone. Throws (and leaves
+ * the session alone) when the server refuses: wrong password, or a delivery
+ * still in hand.
+ */
+export async function deleteAccount(password: string): Promise<void> {
+  await riderAuthService.deleteAccount(password);
+  await signOutLocally();
+}
+
 setUnauthorizedHandler(() => {
   void signOutLocally();
 });

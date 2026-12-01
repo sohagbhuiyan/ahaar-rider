@@ -1,5 +1,6 @@
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
+import { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -11,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { toast } from 'sonner-native';
 
+import { DeleteAccountSheet } from '@/components/account/DeleteAccountSheet';
 import { Badge, Button, Card } from '@/components/ui';
 import { useLogout, useRiderMe } from '@/lib/api/hooks/useRiderAuth';
 import { useRiderDocuments } from '@/lib/api/hooks/useRiderDocuments';
@@ -32,6 +34,7 @@ export default function ProfileScreen() {
     refetch: refetchDocs,
   } = useRiderDocuments();
   const logoutMutation = useLogout();
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const activeProfile = meData?.driver_profile || profile;
   const documents = (docsData?.checklist ?? []).filter((d) => d.status !== 'not_submitted');
@@ -259,12 +262,20 @@ export default function ProfileScreen() {
               isLoading={logoutMutation.isPending}
               onPress={handleSignOut}
             />
+            <Button
+              label="Delete account"
+              variant="ghost"
+              size="md"
+              textClassName="text-danger"
+              onPress={() => setDeleteOpen(true)}
+            />
             <Text className="text-[11px] text-center text-text-muted">
               AHAAR Rider · v{Constants.expoConfig?.version ?? '1.0.0'}
             </Text>
           </View>
         </View>
       </ScrollView>
+      <DeleteAccountSheet open={deleteOpen} onClose={() => setDeleteOpen(false)} />
     </SafeAreaView>
   );
 }

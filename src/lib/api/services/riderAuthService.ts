@@ -38,6 +38,14 @@ export const riderAuthService = {
     return data.data;
   },
 
+  /**
+   * Delete the account for good. POST twin of DELETE /rider/me (some proxies
+   * drop a DELETE body). A 401 here must not trigger the sign-out handler.
+   */
+  deleteAccount: async (password: string): Promise<void> => {
+    await apiClient.post('/rider/me/delete', { password }, { skipAuthRedirect: true });
+  },
+
   logout: async (): Promise<void> => {
     // A 401 here just means the session was already gone.
     await apiClient.post('/rider/auth/logout', undefined, { skipAuthRedirect: true, timeout: 8000 });
