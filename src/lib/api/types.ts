@@ -227,6 +227,26 @@ export interface Job extends Offer {
   handoff?: Handoff | null;
   /** Customer chat badge (newer APIs). `null`: no chat on this order, hide the button. */
   chat?: ChatSummary | null;
+  /** The road to the kitchen (until pickup) or the customer, with ETA. Null without a fresh position. */
+  route?: RiderRoute | null;
+}
+
+/**
+ * The road from the rider's last reported position to where they're heading,
+ * computed on the server (Google Routes with the server key, else a
+ * straight-line estimate with `polyline: null`).
+ */
+export interface RiderRoute {
+  towards: 'pickup' | 'destination';
+  /** Where the line starts: the rider's last reported position. */
+  from?: { lat: number; lng: number } | null;
+  /** Google encoded polyline (precision 5); null = draw a dashed straight line. */
+  polyline: string | null;
+  distance_m: number | null;
+  duration_s: number | null;
+  /** ISO time of arrival. */
+  eta: string | null;
+  source?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -408,6 +428,9 @@ export interface CarRun {
   loading: LoadProgress | null;
   can_start: boolean;
   stops: CarRunStop[];
+  /** On the road: the way to the next stop, and which stop that is. */
+  route?: RiderRoute | null;
+  route_stop_id?: number | null;
 }
 
 /** POST /rider/runs/{id}/load. */

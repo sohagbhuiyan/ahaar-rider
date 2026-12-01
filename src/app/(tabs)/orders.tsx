@@ -234,6 +234,13 @@ function CarRunView() {
     filter === 'pending' ? !isStopFinal(s.status) : filter === 'completed' ? isStopFinal(s.status) : true,
   );
 
+  // The road the server timed leads to its own "next stop"; fall back to ours.
+  const routeStop = stops.find((s) => s.delivery_id === data.route_stop_id) ?? next;
+  const routeTo =
+    routeStop && routeStop.address.lat != null && routeStop.address.lng != null
+      ? { lat: Number(routeStop.address.lat), lng: Number(routeStop.address.lng) }
+      : null;
+
   const pins: MapPin[] = [];
   if (data.branch?.lat != null && data.branch?.lng != null) {
     pins.push({ id: 'kitchen', lat: Number(data.branch.lat), lng: Number(data.branch.lng), title: data.branch.name, label: 'K', tone: 'muted' });
@@ -271,7 +278,7 @@ function CarRunView() {
 
         {atKitchen ? <LoadingPanel run={data} /> : null}
 
-        <DeliveryMap pins={pins} height={220} />
+        <DeliveryMap pins={pins} height={220} route={data.route} routeTo={routeTo} />
 
         {next ? (
           <Card onPress={() => router.push(`/delivery/${next.delivery_id}`)} className="border-brand-500 gap-1">

@@ -362,7 +362,21 @@ function JobView({ job, refreshing, onRefresh }: { job: Job; refreshing: boolean
 
         {isFinal ? <FinalCard job={job} onDone={() => router.replace('/(tabs)')} onChat={openChat} /> : null}
 
-        {!isFinal ? <DeliveryMap pins={pins} /> : null}
+        {!isFinal ? (
+          <DeliveryMap
+            pins={pins}
+            route={job.route}
+            routeTo={
+              beforePickup
+                ? job.branch?.lat != null && job.branch?.lng != null
+                  ? { lat: Number(job.branch.lat), lng: Number(job.branch.lng) }
+                  : null
+                : job.address.lat != null && job.address.lng != null
+                  ? { lat: Number(job.address.lat), lng: Number(job.address.lng) }
+                  : null
+            }
+          />
+        ) : null}
 
         {/* Current target */}
         {!isFinal ? (
@@ -404,7 +418,7 @@ function JobView({ job, refreshing, onRefresh }: { job: Job; refreshing: boolean
         {handoff ? <DoorCard handoff={handoff} now={now} /> : null}
 
         {!mapsAvailable() && !isFinal ? (
-          <Text className="text-[11px] text-center text-text-muted">Map preview needs a Google Maps key in this build. Navigate opens Google Maps.</Text>
+          <Text className="text-[11px] text-center text-text-muted">This build can&apos;t draw maps. Navigate opens Google Maps.</Text>
         ) : null}
 
         {/* Cash */}
