@@ -4,6 +4,8 @@ export interface RiderUser {
   email: string;
   phone: string;
   roles: string[];
+  /** False only on an account whose emailed code was never entered (such an account gets no session). */
+  email_verified?: boolean;
 }
 
 export type ApprovalStatus =

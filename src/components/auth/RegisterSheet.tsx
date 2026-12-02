@@ -9,6 +9,7 @@ import { Button, Input, PasswordInput, PhoneInput, Sheet } from '@/components/ui
 import { extractErrorMessage } from '@/lib/api/client';
 import { useRegister } from '@/lib/api/hooks/useRiderAuth';
 import { useBranches } from '@/lib/api/hooks/useRiderShift';
+import type { EmailVerificationChallenge } from '@/lib/emailVerification';
 import { normalizePhone } from '@/lib/phone';
 import { colors } from '@/lib/theme';
 
@@ -35,9 +36,11 @@ interface Props {
   open: boolean;
   onClose: () => void;
   onOpenLogin: () => void;
+  /** 201: the application is in, but no session until the emailed code is entered. */
+  onVerificationRequired: (challenge: EmailVerificationChallenge) => void;
 }
 
-export function RegisterSheet({ open, onClose, onOpenLogin }: Props) {
+export function RegisterSheet({ open, onClose, onOpenLogin, onVerificationRequired }: Props) {
   const emailRef = useRef<TextInput>(null);
   const phoneRef = useRef<TextInput>(null);
   const passwordRef = useRef<TextInput>(null);
@@ -78,10 +81,12 @@ export function RegisterSheet({ open, onClose, onOpenLogin }: Props) {
     // PhoneInput already emits E.164; normalize once more so only E.164 is ever submitted.
     const payload = { ...values, phone: normalizePhone(values.phone) ?? values.phone };
     registerMutation.mutate(payload, {
-      onSuccess: () => {
-        toast.success('Registration submitted for initial review!');
+      onSuccess: (challenge) => {
+        toast.success('Almost there! Check your email for a 6-digit code.');
         handleClose();
-        // The gateway routes to the application status screen.
+        // No session yet: the verify-email screen signs the rider in, then the
+        // gateway routes to the application status screen.
+        onVerificationRequired(challenge);
       },
       onError: (err) => {
         const msg = extractErrorMessage(err) || 'Registration failed';

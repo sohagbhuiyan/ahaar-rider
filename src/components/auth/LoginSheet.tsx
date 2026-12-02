@@ -8,6 +8,8 @@ import { z } from 'zod';
 import { Button, Input, PasswordInput, Sheet } from '@/components/ui';
 import { extractErrorMessage } from '@/lib/api/client';
 import { useLogin } from '@/lib/api/hooks/useRiderAuth';
+import { emailVerificationChallengeFrom } from '@/lib/api/services/riderAuthService';
+import type { EmailVerificationChallenge } from '@/lib/emailVerification';
 import { normalizePhone } from '@/lib/phone';
 
 const schema = z.object({
@@ -21,9 +23,11 @@ interface Props {
   open: boolean;
   onClose: () => void;
   onOpenRegister: () => void;
+  /** Right password, but the email was never verified (403 `email_unverified`): go enter the code. */
+  onVerificationRequired: (challenge: EmailVerificationChallenge) => void;
 }
 
-export function LoginSheet({ open, onClose, onOpenRegister }: Props) {
+export function LoginSheet({ open, onClose, onOpenRegister, onVerificationRequired }: Props) {
   const passwordRef = useRef<TextInput>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -53,6 +57,13 @@ export function LoginSheet({ open, onClose, onOpenRegister }: Props) {
         // The gateway routes by approval status once the session is stored.
       },
       onError: (err) => {
+        // Not an error for the rider: the account just needs its emailed code.
+        const challenge = emailVerificationChallengeFrom(err, login);
+        if (challenge) {
+          handleClose();
+          onVerificationRequired(challenge);
+          return;
+        }
         setErrorMsg(extractErrorMessage(err) || 'Invalid phone, email or password.');
       },
     });

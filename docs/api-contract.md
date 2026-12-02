@@ -83,27 +83,19 @@ All endpoints adhere strictly to the existing Laravel `ahaar-backend` convention
     "branch_id": 1
   }
   ```
-* **Response `201 Created`:**
+* **Response `201 Created` (no token since 2026-12):** the email-verification challenge. The rider gets a session only after entering the 6-digit code mailed to them (app screen `/verify-email`).
   ```json
   {
-    "data": {
-      "token": "143|xY8...token",
-      "user": {
-        "id": 43,
-        "name": "Tariq Mansoor",
-        "email": "tariq@example.com",
-        "phone": "+966559876543",
-        "roles": ["rider"]
-      },
-      "driver_profile": {
-        "id": 19,
-        "branch_id": 1,
-        "approval_status": "pending_initial_approval"
-      }
-    },
-    "message": "Registration submitted. Waiting for initial Admin approval."
+    "data": { "verification_required": true, "email": "tariq@example.com", "otp_sent": true, "expires_in": 300, "resend_available_in": 60 },
+    "message": "..."
   }
   ```
+
+### 2.2.1 Email verification
+* **Login** of an unverified rider (after a correct password): `403 { code: "email_unverified", data: { ...the challenge above } }` (`data.email` is the account's email, also on a phone sign-in).
+* **`POST /api/v1/rider/auth/email/verify`** `{ email, code, device_name? }` → `200` with exactly the login payload (`token`, `user` incl. `email_verified`, `driver_profile`). 422 `code`: `otp_invalid` (+ `attempts_remaining`), `otp_expired`, `otp_attempts_exceeded`.
+* **`POST /api/v1/rider/auth/email/resend`** `{ email }` → `200 { data: { expires_in, resend_available_in } }`; `429 otp_resend_throttled` (`retry_after`), `503 otp_delivery_failed`.
+* Code valid 5 min, 60 s resend cooldown, max 3 resends/hour, 5 wrong attempts burn the code.
 
 ---
 

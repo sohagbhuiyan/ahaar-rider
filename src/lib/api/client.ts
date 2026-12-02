@@ -56,7 +56,7 @@ apiClient.interceptors.response.use(
   (error: AxiosError) => {
     const config = error.config;
     const sentToken = Boolean(config?.headers?.Authorization);
-    const isAuthCall = /\/rider\/auth\/(login|register)$/.test(config?.url ?? '');
+    const isAuthCall = /\/rider\/auth\/(login|register|email\/verify|email\/resend)$/.test(config?.url ?? '');
     if (
       error.response?.status === 401 &&
       sentToken &&

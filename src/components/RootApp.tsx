@@ -61,6 +61,8 @@ export function RootApp() {
               }}
             >
               <Stack.Screen name="index" />
+              {/* Signed-out on purpose: the rider gets a session only once the code is right. */}
+              <Stack.Screen name="verify-email" />
               <Stack.Screen name="application-status" />
               <Stack.Screen name="document-upload" />
               <Stack.Screen name="(tabs)" />

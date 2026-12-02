@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useIsFocused, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,6 +9,8 @@ import { Button, ErrorState } from '@/components/ui';
 import { extractErrorMessage } from '@/lib/api/client';
 import { useRiderMe } from '@/lib/api/hooks/useRiderAuth';
 import { useAuthStore } from '@/lib/auth/authStore';
+import { useAuthSheetRequest } from '@/lib/auth/authSheetRequest';
+import { verifyEmailParams, type EmailVerificationChallenge } from '@/lib/emailVerification';
 import { routeForStatus } from '@/lib/onboarding';
 import { signOutLocally } from '@/lib/session';
 import { colors } from '@/lib/theme';
@@ -22,6 +24,13 @@ export default function WelcomeGatewayScreen() {
   const [loginOpen, setLoginOpen] = useState(false);
   const [registerOpen, setRegisterOpen] = useState(false);
 
+  // Screens pushed above the gateway (verify-email) leave it mounted. It only
+  // routes while it is the screen on top: a session stored on verify-email is
+  // routed once that screen goes back here, exactly like a sign-in.
+  const isFocused = useIsFocused();
+  const requestedSheet = useAuthSheetRequest((s) => s.requested);
+  const clearSheetRequest = useAuthSheetRequest((s) => s.clear);
+
   // The token is restored by the root layout. With a token, the profile comes
   // from GET /rider/me; a 401 there signs out via the client interceptor.
   const { data: meData, isLoading: isQueryLoading, isError, error, refetch, isRefetching } = useRiderMe(Boolean(token));
@@ -30,10 +39,29 @@ export default function WelcomeGatewayScreen() {
   const isLoading = isInitializing || (Boolean(token) && isQueryLoading && !activeProfile);
 
   useEffect(() => {
-    if (!isLoading && token && activeProfile) {
+    if (isFocused && !isLoading && token && activeProfile) {
       router.replace(routeForStatus(activeProfile.approval_status));
     }
-  }, [isLoading, token, activeProfile, router]);
+  }, [isFocused, isLoading, token, activeProfile, router]);
+
+  // "Use a different email" on verify-email asks for the application form:
+  // shown once the gateway is back on top, until that sheet is closed.
+  const pendingSheet = isFocused && !token ? requestedSheet : null;
+  const showLogin = loginOpen || pendingSheet === 'login';
+  const showRegister = registerOpen || pendingSheet === 'register';
+  const closeLogin = () => {
+    setLoginOpen(false);
+    if (requestedSheet === 'login') clearSheetRequest();
+  };
+  const closeRegister = () => {
+    setRegisterOpen(false);
+    if (requestedSheet === 'register') clearSheetRequest();
+  };
+
+  // Register (201) and an unverified sign-in (403) both hand over to the code screen.
+  const openVerifyEmail = (challenge: EmailVerificationChallenge) => {
+    router.push({ pathname: '/verify-email', params: verifyEmailParams(challenge) } as never);
+  };
 
   // Signed in but the server could not be reached: never fall back to the
   // sign-in buttons (that would look like being logged out).
@@ -134,15 +162,17 @@ export default function WelcomeGatewayScreen() {
 
       {/* Auth Bottom Sheets */}
       <LoginSheet
-        open={loginOpen}
-        onClose={() => setLoginOpen(false)}
+        open={showLogin}
+        onClose={closeLogin}
         onOpenRegister={() => setRegisterOpen(true)}
+        onVerificationRequired={openVerifyEmail}
       />
 
       <RegisterSheet
-        open={registerOpen}
-        onClose={() => setRegisterOpen(false)}
+        open={showRegister}
+        onClose={closeRegister}
         onOpenLogin={() => setLoginOpen(true)}
+        onVerificationRequired={openVerifyEmail}
       />
     </SafeAreaView>
   );
