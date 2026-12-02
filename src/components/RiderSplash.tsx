@@ -38,8 +38,8 @@ const MAX_VISIBLE_MS = 4500;
 const EXIT_MS = 420;
 
 /**
- * Brand cream (brand.50) behind the rider artwork. Must equal `backgroundColor` of the
- * `expo-splash-screen` plugin and the Android adaptive icon in app.json.
+ * Brand cream (brand.50) behind the rider tile. Must equal `backgroundColor` of the
+ * `expo-splash-screen` plugin in app.json.
  */
 const FIELD = colors.brand[50];
 const ACCENT = colors.brand[500];

@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "ahaar-rider",
+    "name": "AHAAR Rider",
     "slug": "ahaar-rider",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -18,9 +18,8 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#FFF1E6",
-        "foregroundImage": "./assets/images/brand/adaptive-foreground.png",
-        "monochromeImage": "./assets/images/brand/adaptive-monochrome.png"
+        "backgroundColor": "#FF7A00",
+        "foregroundImage": "./assets/images/brand/adaptive-foreground.png"
       },
       "predictiveBackGestureEnabled": false,
       "package": "store.ahaarrider",
