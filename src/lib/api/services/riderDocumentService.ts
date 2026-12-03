@@ -29,6 +29,28 @@ export const riderDocumentService = {
     return data.data;
   },
 
+  /**
+   * After activation: send the renewed copy of a document. It waits for an admin
+   * beside the current one, which stays valid until it expires.
+   */
+  renewDocument: async ({
+    formData,
+    onProgress,
+  }: {
+    formData: FormData;
+    onProgress?: (fraction: number) => void;
+  }): Promise<DocumentsResponse> => {
+    const { data } = await apiClient.post<{ data: DocumentsResponse }>('/rider/documents/renewal', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: UPLOAD_TIMEOUT_MS,
+      transformRequest: (body) => body,
+      onUploadProgress: (event) => {
+        if (onProgress && event.total) onProgress(Math.min(1, event.loaded / event.total));
+      },
+    });
+    return data.data;
+  },
+
   saveVehicle: async (payload: {
     vehicle_type: VehicleType;
     vehicle_plate: string;

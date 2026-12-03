@@ -25,6 +25,17 @@ export function useUploadDocument() {
   });
 }
 
+export function useRenewDocument() {
+  const qc = useQueryClient();
+
+  return useMutation({
+    mutationFn: riderDocumentService.renewDocument,
+    onSuccess: (data) => {
+      qc.setQueryData<DocumentsResponse>(queryKeys.rider.documents(), data);
+    },
+  });
+}
+
 export function useSaveVehicle() {
   const qc = useQueryClient();
   const { updateProfile } = useAuthStore();

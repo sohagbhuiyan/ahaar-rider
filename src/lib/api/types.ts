@@ -66,6 +66,24 @@ export interface ChecklistItem {
   rejection_reason: string | null;
   is_expired: boolean;
   uploaded_at: string | null;
+  /** Whole days left (0 = expires today, negative = expired). */
+  days_until_expiry: number | null;
+  /** Expires within 30 days. */
+  expires_soon: boolean;
+  /** Active riders renew approved (or expired) documents: POST /rider/documents/renewal. */
+  can_renew: boolean;
+  /** A renewed copy waiting for review beside this document, or the last one refused. */
+  renewal: DocumentRenewal | null;
+}
+
+export interface DocumentRenewal {
+  status: 'submitted' | 'rejected';
+  document_number: string | null;
+  expiry_date: string | null;
+  file_url: string | null;
+  file_is_pdf: boolean;
+  rejection_reason: string | null;
+  submitted_at: string | null;
 }
 
 export interface VehicleInfo {
@@ -82,6 +100,8 @@ export interface DocumentsResponse {
   approval_status: ApprovalStatus;
   rejection_reason: string | null;
   can_edit: boolean;
+  /** Activated (or taken offline by expiry): documents are renewed, not edited. */
+  can_renew: boolean;
   submit_blockers: string[];
   vehicle_info: VehicleInfo;
   checklist: ChecklistItem[];
@@ -103,6 +123,8 @@ export type DispatchReason =
   | 'wrong_vehicle'
   | 'offline'
   | 'rider_unavailable'
+  /** A required document expired: renew it to take deliveries again. */
+  | 'documents_expired'
   | 'already_dispatched'
   // Car routes: box QR tokens (docs/delivery-api.md, "Box labels").
   | 'invalid_token'

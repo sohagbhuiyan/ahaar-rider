@@ -26,6 +26,10 @@ const TYPE_ICON: Record<string, { icon: string; tone: string }> = {
   'run.assigned': { icon: '🚗', tone: 'bg-brand-50 border-brand-200' },
   'run.ready': { icon: '📦', tone: 'bg-brand-50 border-brand-200' },
   'run.updated': { icon: '🔁', tone: 'bg-surface-muted border-border' },
+  'document.expiring': { icon: '📅', tone: 'bg-warning-soft border-warning/30' },
+  'document.expired': { icon: '⚠️', tone: 'bg-danger-soft border-danger/20' },
+  'document.renewal_approved': { icon: '✅', tone: 'bg-success-soft border-success/20' },
+  'document.renewal_rejected': { icon: '📄', tone: 'bg-danger-soft border-danger/20' },
 };
 const DEFAULT_ICON = { icon: '🔔', tone: 'bg-surface-muted border-border' };
 

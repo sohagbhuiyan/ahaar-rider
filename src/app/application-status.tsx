@@ -277,8 +277,8 @@ function describe(p: StateCardProps): {
         variant: 'warning',
         tone: 'bg-warning-soft border-warning/30',
         title: 'A document has expired',
-        body: 'You cannot go online until an admin reviews your renewed document.',
-        cta: { label: 'Contact support', onPress: p.onSupport, variant: 'outline' },
+        body: 'Upload the renewed copy. You can go online again as soon as an admin approves it.',
+        cta: { label: 'Renew document →', onPress: p.onDocuments },
       };
     case 'approved':
       return {

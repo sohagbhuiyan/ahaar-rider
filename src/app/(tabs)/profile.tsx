@@ -17,6 +17,7 @@ import { Badge, Button, Card } from '@/components/ui';
 import { useLogout, useRiderMe } from '@/lib/api/hooks/useRiderAuth';
 import { useRiderDocuments } from '@/lib/api/hooks/useRiderDocuments';
 import { useAuthStore } from '@/lib/auth/authStore';
+import { expiryLabel, renewalsNeeded } from '@/lib/documentRenewal';
 import { formatPhoneDisplay } from '@/lib/phone';
 import { colors } from '@/lib/theme';
 
@@ -208,8 +209,23 @@ export default function ProfileScreen() {
                             </Text>
                           )}
                           {doc.expiry_date && (
-                            <Text className="text-[11px] text-text-muted mt-0.5">
+                            <Text
+                              className={`text-[11px] mt-0.5 ${
+                                doc.expires_soon || isExpired ? 'font-semibold text-warning' : 'text-text-muted'
+                              }`}
+                            >
                               Expires: {doc.expiry_date}
+                              {expiryLabel(doc) && (doc.expires_soon || isExpired) ? ` · ${expiryLabel(doc)}` : ''}
+                            </Text>
+                          )}
+                          {doc.renewal?.status === 'submitted' && (
+                            <Text className="text-[11px] font-semibold text-info mt-0.5">
+                              Renewed copy in review
+                            </Text>
+                          )}
+                          {doc.renewal?.status === 'rejected' && (
+                            <Text className="text-[11px] font-semibold text-danger mt-0.5">
+                              Renewal not accepted{doc.renewal.rejection_reason ? `: ${doc.renewal.rejection_reason}` : ''}
                             </Text>
                           )}
                         </View>
@@ -227,6 +243,16 @@ export default function ProfileScreen() {
                           }
                         />
                       </View>
+
+                      {doc.can_renew && renewalsNeeded([doc]).length > 0 && (
+                        <Button
+                          label={isExpired ? 'Renew Expired Document' : 'Renew Document'}
+                          size="sm"
+                          variant={isExpired ? 'destructive' : 'primary'}
+                          className="mt-2.5"
+                          onPress={() => router.push('/document-upload' as any)}
+                        />
+                      )}
 
                       {/* If rejected, show admin reason and replacement CTA */}
                       {isRejected && (

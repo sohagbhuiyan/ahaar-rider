@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { toast } from 'sonner-native';
 
+import { RenewalView } from '@/components/documents/RenewalView';
 import { Badge, Button, Card, DateField, ErrorState, Input } from '@/components/ui';
 import { extractErrorMessage } from '@/lib/api/client';
 import { loadOptionalNative } from '@/lib/nativeCompat';
@@ -35,6 +36,7 @@ import {
   ITEM_STATUS_LABEL,
   ITEM_STATUS_VARIANT,
   needsAction,
+  routeForStatus,
   validateExpiry,
 } from '@/lib/onboarding';
 import { colors } from '@/lib/theme';
@@ -195,6 +197,16 @@ export default function DocumentWizardScreen() {
         />
         <Button label="Back to status" variant="outline" className="mt-4" onPress={goToStatus} />
       </SafeAreaView>
+    );
+  }
+
+  // Activated (or taken offline by an expired document): renew, don't re-onboard.
+  if (data.can_renew) {
+    return (
+      <RenewalView
+        data={data}
+        onClose={() => (router.canGoBack() ? router.back() : router.replace(routeForStatus(data.approval_status)))}
+      />
     );
   }
 

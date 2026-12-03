@@ -36,7 +36,12 @@ export type PushType =
   | 'run.ready'
   | 'run.updated'
   /** Customer chat (docs/chat-api.md): never in the inbox, collapsed per order. */
-  | 'chat.message';
+  | 'chat.message'
+  /** Documents: reminder (`days` 30/7/1), expired (taken offline), renewal approved / rejected. */
+  | 'document.expiring'
+  | 'document.expired'
+  | 'document.renewal_approved'
+  | 'document.renewal_rejected';
 
 /** The push `data` block: strings only. */
 export interface PushData {
@@ -47,6 +52,9 @@ export interface PushData {
   /** `chat.message` only. */
   message_id?: string;
   reason?: string;
+  /** `document.*` only. */
+  document_type?: string;
+  days?: string;
 }
 
 /** Pushes that only sync state: never shown, never in the inbox. */
@@ -111,6 +119,12 @@ export function routeForNotification(target: NotificationTarget): string | null 
     case 'run.updated':
       // The route tab: loading screen when ready, stops otherwise.
       return '/(tabs)/orders';
+    case 'document.expiring':
+    case 'document.expired':
+    case 'document.renewal_approved':
+    case 'document.renewal_rejected':
+      // The renewal screen for an active rider; the status screen sends an expired one there too.
+      return '/document-upload';
     default:
       if (orderId) return `/order/${orderId}`;
       if (deliveryId) return `/delivery/${deliveryId}`;

@@ -150,6 +150,14 @@ function usePushHandling(enabled: boolean) {
                 : 'Kitchen confirmed handover',
           );
           break;
+        case 'document.expiring':
+        case 'document.expired':
+        case 'document.renewal_approved':
+        case 'document.renewal_rejected':
+          // Expiry and an approved renewal change whether the rider may go online.
+          qc.invalidateQueries({ queryKey: queryKeys.rider.documents() });
+          qc.invalidateQueries({ queryKey: queryKeys.rider.me() });
+          break;
         case 'run.assigned':
         case 'run.ready':
         case 'run.updated':
