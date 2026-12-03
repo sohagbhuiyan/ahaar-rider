@@ -224,14 +224,34 @@ export function listenForPushTokenChanges(): () => void {
   return () => sub.remove();
 }
 
-/** Best effort, before the session goes away. Never triggers the 401 sign-out. */
-export async function unregisterDevicePush(): Promise<void> {
+/**
+ * The push token this phone registered, forgotten here as it is taken: after
+ * sign-out nothing re-sends it, and the next sign-in registers afresh.
+ */
+export function takeRegisteredPushToken(): string | null {
   const token = registeredToken;
   registeredToken = null;
-  if (!token) return;
-  try {
-    await apiClient.delete('/device-tokens', { data: { token }, skipAuthRedirect: true, timeout: 5000 });
-  } catch {
-    // The backend also drops the token when the session is revoked.
-  }
+  return token;
+}
+
+/**
+ * DELETE /device-tokens with the session's token passed explicitly: sign-out
+ * has already deleted it from the device. Never triggers the 401 sign-out.
+ * The backend also drops the token when the session is revoked.
+ */
+export async function dropDevicePushToken(pushToken: string, authToken: string): Promise<void> {
+  await apiClient.delete('/device-tokens', {
+    data: { token: pushToken },
+    headers: { Authorization: `Bearer ${authToken}` },
+    skipAuthRedirect: true,
+    timeout: 5000,
+  });
+}
+
+/** Delivered notifications and the launcher badge belong to the signed-out rider: clear both. */
+export async function clearDeviceNotifications(): Promise<void> {
+  await Promise.all([
+    Notifications.dismissAllNotificationsAsync().catch(() => {}),
+    Notifications.setBadgeCountAsync(0).catch(() => {}),
+  ]);
 }

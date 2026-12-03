@@ -10,7 +10,6 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { toast } from 'sonner-native';
 
 import { DeleteAccountSheet } from '@/components/account/DeleteAccountSheet';
 import { Badge, Button, Card } from '@/components/ui';
@@ -50,12 +49,9 @@ export default function ProfileScreen() {
       {
         text: 'Sign Out',
         style: 'destructive',
-        onPress: () => {
-          // Always signs out locally, even if the server call fails.
-          logoutMutation.mutate(undefined, {
-            onSettled: () => toast.success('Signed out.'),
-          });
-        },
+        // Signed out on the phone at once (back to sign-in, even offline);
+        // the server is told in the background. The toast comes from logout().
+        onPress: () => logoutMutation.mutate(),
       },
     ]);
   };

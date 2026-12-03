@@ -68,7 +68,8 @@ export default function ApplicationStatusScreen() {
 
   const logoutMutation = useLogout();
   const handleLogout = () => {
-    logoutMutation.mutate(undefined, { onSuccess: () => router.replace('/') });
+    // Navigation is part of sign-out itself (session.ts).
+    logoutMutation.mutate();
   };
 
   const steps = stepStates(status, Boolean(current?.registration_approved ?? current?.initial_approved_at));

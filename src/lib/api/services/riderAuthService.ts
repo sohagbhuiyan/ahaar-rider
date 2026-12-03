@@ -91,9 +91,17 @@ export const riderAuthService = {
     await apiClient.post('/rider/me/delete', { password }, { skipAuthRedirect: true });
   },
 
-  logout: async (): Promise<void> => {
-    // A 401 here just means the session was already gone.
-    await apiClient.post('/rider/auth/logout', undefined, { skipAuthRedirect: true, timeout: 8000 });
+  /**
+   * Revokes the token. Passed explicitly: sign-out deletes it from the device
+   * first, so the rider never waits on this call. A 401 here just means the
+   * session was already gone.
+   */
+  logout: async (authToken?: string): Promise<void> => {
+    await apiClient.post('/rider/auth/logout', undefined, {
+      skipAuthRedirect: true,
+      timeout: 8000,
+      ...(authToken ? { headers: { Authorization: `Bearer ${authToken}` } } : {}),
+    });
   },
 };
 

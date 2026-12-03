@@ -32,6 +32,10 @@ SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
 export function RootApp() {
   const restoreToken = useAuthStore((s) => s.restoreToken);
+  // Signed-in screens exist only with a session. While the stored token is
+  // still being read they stay allowed (a notification tap at launch must not
+  // bounce); once signed out they leave the stack, so Back can't reach them.
+  const signedIn = useAuthStore((s) => s.isInitializing || Boolean(s.token));
 
   // Read the stored token once, before any screen decides where to go.
   useEffect(() => {
@@ -63,17 +67,19 @@ export function RootApp() {
               <Stack.Screen name="index" />
               {/* Signed-out on purpose: the rider gets a session only once the code is right. */}
               <Stack.Screen name="verify-email" />
-              <Stack.Screen name="application-status" />
-              <Stack.Screen name="document-upload" />
-              <Stack.Screen name="(tabs)" />
-              <Stack.Screen name="order/[id]/index" />
-              <Stack.Screen name="order/[id]/chat" />
-              <Stack.Screen name="delivery/[id]" />
-              <Stack.Screen name="notifications" />
-              <Stack.Screen
-                name="location-permission"
-                options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
-              />
+              <Stack.Protected guard={signedIn}>
+                <Stack.Screen name="application-status" />
+                <Stack.Screen name="document-upload" />
+                <Stack.Screen name="(tabs)" />
+                <Stack.Screen name="order/[id]/index" />
+                <Stack.Screen name="order/[id]/chat" />
+                <Stack.Screen name="delivery/[id]" />
+                <Stack.Screen name="notifications" />
+                <Stack.Screen
+                  name="location-permission"
+                  options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
+                />
+              </Stack.Protected>
             </Stack>
 
             <SessionEffects />
