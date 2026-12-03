@@ -216,12 +216,10 @@ function RenewForm({ item, onCancel, onDone }: { item: ChecklistItem; onCancel: 
         return;
       }
       try {
-        const perm =
-          source === 'camera'
-            ? await ImagePicker.requestCameraPermissionsAsync()
-            : await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!perm.granted) {
-          toast.error(source === 'camera' ? 'Camera permission is needed.' : 'Photo library permission is needed.');
+        // The library uses the system photo picker: no storage or media permission
+        // (they are blocked in app.json). Only the camera needs one.
+        if (source === 'camera' && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
+          toast.error('Camera permission is needed.');
           return;
         }
         const options: ImagePickerOptions = { mediaTypes: ['images'], quality: 0.7 };
