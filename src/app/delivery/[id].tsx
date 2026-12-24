@@ -41,6 +41,7 @@ import {
 } from '@/lib/delivery';
 import type { PodType } from '@/lib/api/types';
 import { formatPhoneDisplay } from '@/lib/phone';
+import { formatMoney } from '@/lib/utils';
 import { colors } from '@/lib/theme';
 
 export default function DeliveryStopScreen() {
@@ -69,6 +70,11 @@ function DeliveryStopContent() {
   // PoD Completion State
   const [podType, setPodType] = useState<PodType>('doorstep');
   const [podPhoto, setPodPhoto] = useState<string | null>(null);
+
+  // Cash-on-delivery plan: the driver confirms the full amount before the handover.
+  const [cashTaken, setCashTaken] = useState(false);
+  const cashDue = delivery?.cash_to_collect != null && delivery.cash_to_collect > 0 ? delivery.cash_to_collect : null;
+  const cashText = cashDue != null ? formatMoney(cashDue) : null;
 
   // Exception / Customer Unavailable State
   const [exceptionModalOpen, setExceptionModalOpen] = useState(false);
@@ -140,7 +146,16 @@ function DeliveryStopContent() {
       return;
     }
 
+    if (cashDue != null && !cashTaken) {
+      Alert.alert(
+        `Collect ${cashText} cash first`,
+        'Take the cash, then tick "I received the cash". If the customer cannot pay, keep the box and report an issue.',
+      );
+      return;
+    }
+
     const formData = new FormData();
+    if (cashDue != null) formData.append('cash_collected', String(cashDue));
     formData.append('token', doorToken);
     formData.append('pod_type', podType);
 
@@ -159,6 +174,11 @@ function DeliveryStopContent() {
           toast.error(other ? `Wrong box: this one is for stop #${other}.` : actionErrorMessage(err));
         } else {
           toast.error(actionErrorMessage(err));
+        }
+        // The amount changed since this screen loaded: show it.
+        if (reason === 'cash_required') {
+          setCashTaken(false);
+          refetch();
         }
         // A wrong, reprinted or expired label can't be reused: scan again.
         if (reason === 'wrong_package' || reason === 'token_revoked' || reason === 'token_expired' || reason === 'invalid_token') {
@@ -319,11 +339,27 @@ function DeliveryStopContent() {
             </View>
           </Card>
 
+          {/* Cash on delivery: paid once, with the first meal handed over */}
+          {cashText && !isDelivered && !isFailed ? (
+            <Card className="gap-1 bg-warning-soft border-2 border-warning p-4">
+              <Text className="text-xs font-bold uppercase tracking-wider text-warning">💵 Cash on delivery</Text>
+              <Text className="text-2xl font-black text-text-primary" accessibilityRole="header">
+                Collect {cashText} cash
+              </Text>
+              <Text className="text-xs text-text-secondary">
+                This pays for the whole plan. Count the cash before you hand over the box.
+              </Text>
+            </Card>
+          ) : null}
+
           {/* Meals inside Package */}
           <Card className="p-4 bg-surface">
             <Text className="text-xs text-text-muted uppercase font-bold tracking-wider mb-2.5">
               Meal Containers in Bag ({delivery.items.length})
             </Text>
+            {delivery.box_name ? (
+              <Text className="mb-2.5 text-base font-extrabold text-text-primary">🍱 {delivery.box_name}</Text>
+            ) : null}
             <View className="gap-2">
               {delivery.items.map((item) => (
                 <View
@@ -444,6 +480,20 @@ function DeliveryStopContent() {
 
               {/* Final Complete CTA */}
               <View className="mt-4 gap-2">
+                {cashText ? (
+                  <Pressable
+                    testID="cash-taken"
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: cashTaken }}
+                    onPress={() => setCashTaken((v) => !v)}
+                    className={`flex-row items-center gap-3 rounded-2xl border-2 px-4 py-3 ${
+                      cashTaken ? 'bg-success-soft border-success' : 'bg-warning-soft border-warning'
+                    }`}
+                  >
+                    <Text className="text-xl">{cashTaken ? '✅' : '⬜'}</Text>
+                    <Text className="flex-1 text-sm font-black text-text-primary">I received the cash: {cashText}</Text>
+                  </Pressable>
+                ) : null}
                 <Button
                   label="Confirm Delivery"
                   size="lg"
@@ -475,6 +525,7 @@ function DeliveryStopContent() {
                 {delivery.pod?.pod_type
                   ? ` · ${POD_OPTIONS.find((p) => p.id === delivery.pod?.pod_type)?.label ?? delivery.pod.pod_type}`
                   : ''}
+                {delivery.cash_collected != null ? ` · Cash ${formatMoney(delivery.cash_collected)}` : ''}
               </Text>
               {delivery.pod?.pod_photo_url && (
                 <Image
@@ -554,6 +605,7 @@ function DeliveryStopContent() {
                   'Customer unreachable by phone',
                   'Incorrect building or gate code',
                   'Customer rejected / requested cancel',
+                  ...(cashDue != null ? ['Customer cannot pay the cash'] : []),
                   'Building security denied entry',
                 ].map((reason) => (
                   <Pressable

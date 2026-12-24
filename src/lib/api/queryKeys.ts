@@ -4,6 +4,8 @@ export const queryKeys = {
     me: () => [...queryKeys.rider.all, 'me'] as const,
     documents: () => [...queryKeys.rider.all, 'documents'] as const,
     stats: () => [...queryKeys.rider.all, 'stats'] as const,
+    /** Below `stats`, so whatever refreshes the stats refreshes the reports. */
+    report: (...params: (string | number | null)[]) => [...queryKeys.rider.stats(), 'report', ...params] as const,
   },
   /** GET /rider/jobs/active: whatever the rider holds right now. */
   activeJob: ['jobs', 'active'] as const,

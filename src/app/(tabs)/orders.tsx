@@ -29,7 +29,7 @@ import {
   STOP_STATUS_LABEL,
 } from '@/lib/delivery';
 import { colors } from '@/lib/theme';
-import { cn } from '@/lib/utils';
+import { cn, formatMoney } from '@/lib/utils';
 
 export default function OrdersScreen() {
   const profile = useAuthStore((s) => s.profile);
@@ -340,7 +340,10 @@ function CarRunView() {
                     variant={isDone ? 'success' : isFailed ? 'danger' : isNext ? 'brand' : 'muted'}
                   />
                 </View>
-                <View className="mt-3 pt-3 border-t border-border flex-row items-center justify-between">
+                {stop.cash_to_collect ? (
+                  <Text className="mt-2 text-xs font-black text-warning">💵 Collect {formatMoney(stop.cash_to_collect)} cash</Text>
+                ) : null}
+                <View className="mt-3 pt-3 border-t border-border flex-row items-center justify-between gap-3">
                   {atKitchen ? (
                     <Text className={cn('text-xs font-bold', stop.is_loaded ? 'text-success' : 'text-warning')}>
                       {stop.is_loaded ? '✓ In the car' : '○ Not loaded yet'}
@@ -348,8 +351,8 @@ function CarRunView() {
                   ) : (
                     <View />
                   )}
-                  <Text className="text-xs text-text-muted">
-                    {stop.items.length} item{stop.items.length === 1 ? '' : 's'}
+                  <Text className="flex-shrink text-xs text-text-muted" numberOfLines={1}>
+                    {stop.box_name ? `🍱 ${stop.box_name}` : `${stop.items.length} item${stop.items.length === 1 ? '' : 's'}`}
                   </Text>
                 </View>
               </Card>

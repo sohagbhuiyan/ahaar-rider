@@ -7,6 +7,7 @@ import { toast } from 'sonner-native';
 import { BoxScanner, type ScanFeedback } from '@/components/delivery/BoxScanner';
 import { Badge, Button, Sheet } from '@/components/ui';
 import { errorData, errorReason } from '@/lib/api/client';
+import { formatMoney } from '@/lib/utils';
 import { useLoadBox, useScanBox } from '@/lib/api/hooks/useRiderDeliveries';
 import type { QuickScan, WrongRunHint } from '@/lib/api/types';
 import { actionErrorMessage, callPhone, openDirections, STOP_STATUS_LABEL, wrongRunText } from '@/lib/delivery';
@@ -113,11 +114,15 @@ function QuickScanSheet({ stop, token, onClose }: { stop: QuickScan; token: stri
       <View className="gap-4">
         <View className="flex-row flex-wrap gap-2">
           <Badge label={STOP_STATUS_LABEL[stop.status]?.toUpperCase() ?? stop.status} variant="brand" />
+          {stop.cash_to_collect ? <Badge label={`COLLECT ${formatMoney(stop.cash_to_collect)}`} variant="warning" /> : null}
           <Badge label={stop.is_loaded ? 'IN THE CAR' : 'NOT LOADED'} variant={stop.is_loaded ? 'success' : 'warning'} />
         </View>
 
         <View className="gap-2">
           <Text className="text-xs font-bold uppercase tracking-wider text-text-muted">Food</Text>
+          {stop.box_name ? (
+            <Text className="text-base font-extrabold text-text-primary">🍱 {stop.box_name}</Text>
+          ) : null}
           {stop.items.map((item) => (
             <View key={item.id} className="flex-row items-center justify-between rounded-xl border border-border bg-surface-muted px-3 py-2">
               <Text className="flex-1 text-sm font-semibold text-text-primary">{item.name}</Text>

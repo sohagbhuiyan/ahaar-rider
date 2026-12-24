@@ -1,5 +1,5 @@
 import { apiClient, multipartConfig } from '../client';
-import type { ActiveJob, CarRun, CarRunStop, ContactChannel, Handoff, Job, LoadResult, Offer, QuickScan, RiderStats } from '../types';
+import type { ActiveJob, CarRun, CarRunStop, ContactChannel, DeliveryKind, DeliveryRecord, DeliveryReport, DeliveryState, DeliverySummary, Handoff, Job, LoadResult, Offer, QuickScan, RiderStats } from '../types';
 
 type Coords = { lat?: number; lng?: number };
 
@@ -20,6 +20,32 @@ export const riderDeliveryService = {
   getStats: async (): Promise<RiderStats> => {
     const { data } = await apiClient.get<{ data: RiderStats }>('/rider/stats');
     return data.data;
+  },
+
+  /** Both days included. */
+  getReport: async (from: string, to: string): Promise<DeliveryReport> => {
+    const { data } = await apiClient.get<{ data: DeliveryReport }>('/rider/reports', { params: { from, to } });
+    return data.data;
+  },
+
+  getMonthReport: async (month: string): Promise<DeliveryReport> => {
+    const { data } = await apiClient.get<{ data: DeliveryReport }>('/rider/reports', { params: { month } });
+    return data.data;
+  },
+
+  /** One line per month, oldest first. */
+  getMonths: async (months: number): Promise<(DeliverySummary & { month: string })[]> => {
+    const { data } = await apiClient.get('/rider/reports/monthly', { params: { months } });
+    return data.data;
+  },
+
+  getHistory: async (
+    month: string,
+    filter: { state?: DeliveryState; kind?: DeliveryKind },
+    page: number,
+  ): Promise<{ data: DeliveryRecord[]; meta: { current_page: number; last_page: number; total: number } }> => {
+    const { data } = await apiClient.get('/rider/reports/history', { params: { month, ...filter, page } });
+    return data;
   },
 
   // -------------------------------------------------------------------------
@@ -65,6 +91,7 @@ export const riderDeliveryService = {
   /**
    * Multipart `{ token, pod_type, photo?, customer_signature?, notes?, lat?, lng? }`:
    * `token` is the box QR scanned at the door. Another stop's box is 422 `wrong_package`.
+   * `cash_collected` is required while the stop has `cash_to_collect` (else 422 `cash_required`).
    */
   completeDelivery: async (
     deliveryId: number | string,

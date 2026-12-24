@@ -114,6 +114,8 @@ export interface DocumentsResponse {
 
 /** Stable error `reason`s from dispatch actions: `{ message, reason, errors }`. */
 export type DispatchReason =
+  /** Car stop of a cash plan: `cash_collected` missing or below `cash_to_collect`. */
+  | 'cash_required'
   | 'already_taken'
   | 'busy'
   | 'invalid_transition'
@@ -413,6 +415,12 @@ export interface CarRunStop {
   /** Finished over 2 h ago: the customer phone and door are withheld (area and city kept). */
   is_redacted?: boolean;
   address: DeliveryAddress;
+  /** The meal box to hand over; null on an older plan of single dishes. */
+  box_name?: string | null;
+  /** Cash-on-delivery plan: take this before handing over the box. Null when nothing is due. */
+  cash_to_collect?: number | null;
+  /** What was taken with this meal. */
+  cash_collected?: number | null;
   items: MealItem[];
   pod?: {
     pod_type?: string | null;
@@ -503,6 +511,62 @@ export interface RiderStats {
     currency: string | null;
     at: string | null;
   }[];
+}
+
+export type DeliveryState = 'completed' | 'pending' | 'failed' | 'delayed';
+export type DeliveryKind = 'instant' | 'plan';
+
+/** Every delivery is completed, pending or failed; `delayed` overlaps with those. */
+export interface DeliveryCounts {
+  total: number;
+  completed: number;
+  pending: number;
+  failed: number;
+  /** delivered_late + overdue */
+  delayed: number;
+  delivered_late: number;
+  overdue: number;
+  /** Percent of the completed ones; null when none is completed. */
+  on_time_rate: number | null;
+  cash_collected: number;
+}
+
+export interface DeliverySummary extends DeliveryCounts {
+  instant: DeliveryCounts;
+  plan: DeliveryCounts;
+}
+
+/** GET /rider/reports */
+export interface DeliveryReport {
+  period: { from: string; to: string };
+  currency: string;
+  instant_target_minutes: number;
+  totals: DeliverySummary;
+  daily: (DeliverySummary & { date: string })[];
+}
+
+/** One line of GET /rider/reports/history */
+export interface DeliveryRecord {
+  kind: DeliveryKind;
+  id: number;
+  reference: string | null;
+  date: string;
+  state: Exclude<DeliveryState, 'delayed'>;
+  due_at: string | null;
+  ended_at: string | null;
+  is_delayed: boolean;
+  late_minutes: number;
+  area: string | null;
+  branch: string | null;
+  meal: string | null;
+  route: string | null;
+  box: string | null;
+  items: { name: string; quantity: number }[];
+  payment_method: string | null;
+  total_amount: number | null;
+  cash_collected: number | null;
+  currency: string | null;
+  failed_reason: string | null;
 }
 
 export interface LocationPoint {
