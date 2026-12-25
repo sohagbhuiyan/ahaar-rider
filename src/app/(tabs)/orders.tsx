@@ -340,6 +340,9 @@ function CarRunView() {
                     variant={isDone ? 'success' : isFailed ? 'danger' : isNext ? 'brand' : 'muted'}
                   />
                 </View>
+                {stop.extras?.length ? (
+                  <Text className="mt-2 text-xs font-black text-brand-700">➕ Extra items to hand over with this meal</Text>
+                ) : null}
                 {stop.cash_to_collect ? (
                   <Text className="mt-2 text-xs font-black text-warning">💵 Collect {formatMoney(stop.cash_to_collect)} cash</Text>
                 ) : null}

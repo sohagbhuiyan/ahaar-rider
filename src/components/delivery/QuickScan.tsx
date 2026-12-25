@@ -1,3 +1,4 @@
+import { StopExtras } from '@/components/delivery/StopExtras';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Linking, Pressable, Text, View } from 'react-native';
@@ -123,13 +124,15 @@ function QuickScanSheet({ stop, token, onClose }: { stop: QuickScan; token: stri
           {stop.box_name ? (
             <Text className="text-base font-extrabold text-text-primary">🍱 {stop.box_name}</Text>
           ) : null}
-          {stop.items.map((item) => (
+          {stop.items.filter((item) => !item.is_extra).map((item) => (
             <View key={item.id} className="flex-row items-center justify-between rounded-xl border border-border bg-surface-muted px-3 py-2">
               <Text className="flex-1 text-sm font-semibold text-text-primary">{item.name}</Text>
               <Text className="text-xs font-black text-brand-700">×{item.quantity}</Text>
             </View>
           ))}
         </View>
+
+        {stop.extras?.length ? <StopExtras extras={stop.extras} /> : null}
 
         <View className="gap-1">
           <Text className="text-xs font-bold uppercase tracking-wider text-text-muted">Address</Text>

@@ -10,6 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { StopExtras } from '@/components/delivery/StopExtras';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { toast } from 'sonner-native';
 
@@ -75,6 +76,16 @@ function DeliveryStopContent() {
   const [cashTaken, setCashTaken] = useState(false);
   const cashDue = delivery?.cash_to_collect != null && delivery.cash_to_collect > 0 ? delivery.cash_to_collect : null;
   const cashText = cashDue != null ? formatMoney(cashDue) : null;
+  const extras = delivery?.extras ?? [];
+  // What the cash is for, so the driver can explain it at the door.
+  const planCash = delivery?.plan_cash_to_collect ?? 0;
+  const extrasCash = delivery?.extras_cash_to_collect ?? 0;
+  const cashReason =
+    planCash > 0 && extrasCash > 0
+      ? `${formatMoney(planCash)} for the plan and ${formatMoney(extrasCash)} for the extra items.`
+      : extrasCash > 0
+        ? 'This pays for the extra items.'
+        : 'This pays for the whole plan.';
 
   // Exception / Customer Unavailable State
   const [exceptionModalOpen, setExceptionModalOpen] = useState(false);
@@ -347,7 +358,7 @@ function DeliveryStopContent() {
                 Collect {cashText} cash
               </Text>
               <Text className="text-xs text-text-secondary">
-                This pays for the whole plan. Count the cash before you hand over the box.
+                {cashReason} Count the cash before you hand over the box.
               </Text>
             </Card>
           ) : null}
@@ -355,13 +366,13 @@ function DeliveryStopContent() {
           {/* Meals inside Package */}
           <Card className="p-4 bg-surface">
             <Text className="text-xs text-text-muted uppercase font-bold tracking-wider mb-2.5">
-              Meal Containers in Bag ({delivery.items.length})
+              Regular meal ({delivery.items.filter((item) => !item.is_extra).length})
             </Text>
             {delivery.box_name ? (
               <Text className="mb-2.5 text-base font-extrabold text-text-primary">🍱 {delivery.box_name}</Text>
             ) : null}
             <View className="gap-2">
-              {delivery.items.map((item) => (
+              {delivery.items.filter((item) => !item.is_extra).map((item) => (
                 <View
                   key={item.id}
                   className="flex-row items-center justify-between p-2.5 rounded-xl bg-surface-muted border border-border"
@@ -383,6 +394,8 @@ function DeliveryStopContent() {
               ))}
             </View>
           </Card>
+
+          {extras.length > 0 ? <StopExtras extras={extras} /> : null}
 
           {/* Door scan: the box QR sticker */}
           <Card

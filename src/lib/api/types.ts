@@ -390,6 +390,18 @@ export interface MealItem {
   quantity: number;
   was_swapped?: boolean;
   swapped_from?: string | null;
+  /** Bought on top of the plan; also listed in the stop's `extras`. */
+  is_extra?: boolean;
+}
+
+/** One paid order of extra items riding on a plan meal. */
+export interface StopExtra {
+  order_id: number;
+  order_number: string;
+  payment_state: 'paid' | 'cash_due' | 'cash_collected' | 'refund_due' | 'refunded' | 'unpaid' | 'awaiting_payment' | 'awaiting_transfer';
+  total_amount: number;
+  cash_to_collect: number | null;
+  items: { name: string; quantity: number }[];
 }
 
 export type StopStatus =
@@ -417,8 +429,12 @@ export interface CarRunStop {
   address: DeliveryAddress;
   /** The meal box to hand over; null on an older plan of single dishes. */
   box_name?: string | null;
-  /** Cash-on-delivery plan: take this before handing over the box. Null when nothing is due. */
+  /** Everything to take before handing over: an unpaid cash plan plus cash extras. Null when nothing is due. */
   cash_to_collect?: number | null;
+  plan_cash_to_collect?: number | null;
+  extras_cash_to_collect?: number | null;
+  /** Paid food going out with this meal. */
+  extras?: StopExtra[];
   /** What was taken with this meal. */
   cash_collected?: number | null;
   items: MealItem[];
