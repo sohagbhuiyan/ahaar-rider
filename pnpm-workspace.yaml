@@ -1,0 +1,4 @@
+# pnpm blocks install scripts by default. @sentry/cli's only downloads the tool that
+# uploads source maps, which this app does not use: crash reports work without it.
+allowBuilds:
+  '@sentry/cli': false

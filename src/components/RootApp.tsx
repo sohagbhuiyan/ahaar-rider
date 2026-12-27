@@ -20,6 +20,8 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Toaster } from 'sonner-native';
 
+import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { OfflineNotice } from '@/components/OfflineNotice';
 import { RiderSplash } from '@/components/RiderSplash';
 import { SessionEffects } from '@/components/session/SessionEffects';
 import { queryClient } from '@/lib/api/queryClient';
@@ -57,6 +59,7 @@ export function RootApp() {
         <QueryClientProvider client={queryClient}>
           <BottomSheetModalProvider>
             <StatusBar style="dark" />
+            <ErrorBoundary>
             <Stack
               screenOptions={{
                 headerShown: false,
@@ -81,6 +84,8 @@ export function RootApp() {
                 />
               </Stack.Protected>
             </Stack>
+            </ErrorBoundary>
+            <OfflineNotice />
 
             <SessionEffects />
 

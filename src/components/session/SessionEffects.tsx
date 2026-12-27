@@ -14,6 +14,7 @@ import { riderShiftService } from '@/lib/api/services/riderShiftService';
 import type { ActiveJob } from '@/lib/api/types';
 import { useAuthStore } from '@/lib/auth/authStore';
 import { refreshOpenChat } from '@/lib/chatPresence';
+import { onReconnected } from '@/lib/connection';
 import { needsTracking, trackingPlan, trackingPlanKey } from '@/lib/delivery';
 import {
   flushPending,
@@ -259,7 +260,11 @@ function useDeliveryTracking(enabled: boolean) {
       setResumeKey((k) => k + 1);
       flushPending();
     });
-    return () => sub.remove();
+    const stop = onReconnected(() => void flushPending());
+    return () => {
+      sub.remove();
+      stop();
+    };
   }, [tracking]);
 
   // Choose (and start, or move to the new phase) the tracking mode.

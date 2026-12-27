@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
@@ -6,6 +7,8 @@ import { API_BASE_URL, TOKEN_KEY } from '@/lib/api/client';
 import type { LocationPoint } from '@/lib/api/types';
 import { loadOptionalNative } from '@/lib/nativeCompat';
 import { colors } from '@/lib/theme';
+
+import { MAX_POINTS, parseStored, stillUseful, withoutSent } from './unsent';
 
 /**
  * expo-task-manager is optional: a dev client built before it was added has
@@ -34,8 +37,8 @@ if (__DEV__ && !TaskManager && Platform.OS !== 'web') {
  * iOS background location) and posts batches to POST /rider/location. It
  * can't use the axios client or React state: it may run headless after the
  * app is killed, so it reads the token and the tracking plan from SecureStore
- * itself and keeps unsent points in a module-level buffer (lost if the OS
- * kills the JS context; the next fix replaces them anyway).
+ * itself. Points that could not be sent are also written to the phone, so they
+ * survive the OS killing the app on a stretch without internet.
  *
  * Cadence follows the delivery phase (see PROFILES):
  *  - to_pickup   heading to the kitchen: send every 30 s
@@ -88,7 +91,9 @@ const NEAR_ENTER_M = 500;
 const NEAR_EXIT_M = 800; // hysteresis: GPS jitter at the edge never flips the profile back and forth
 const HEARTBEAT_MS = 60_000;
 const KEEP_MIN_M = 20;
-const MAX_POINTS = 60; // server batch limit
+/** A request on a dead connection can hang for minutes; the next fix tries again. */
+const SEND_TIMEOUT_MS = 20_000;
+const UNSENT_KEY = 'ahaar.rider.unsentLocations';
 const PLAN_KEY = 'ahaar.rider.trackingPlan';
 
 let plan: TrackingPlan | null = null;
@@ -102,6 +107,9 @@ let lastKept: LocationPoint | null = null;
 let latest: LocationPoint | null = null;
 let lastSentAt = 0;
 let flushing = false;
+/** Unsent points of an earlier run are read once; `stored` = something is on the phone now. */
+let restored = false;
+let stored = false;
 
 /** expo-location calls run one at a time (React and the task may both reconfigure). */
 let chain: Promise<unknown> = Promise.resolve();
@@ -131,6 +139,21 @@ export function metersBetween(a: { lat: number; lng: number }, b: { lat: number;
   return 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+async function restoreUnsent(): Promise<void> {
+  if (restored) return;
+  restored = true;
+  const raw = await AsyncStorage.getItem(UNSENT_KEY).catch(() => null);
+  stored = raw != null;
+  buffer = [...parseStored(raw), ...buffer].slice(-MAX_POINTS);
+}
+
+/** Only after a failed send, and once more when it is empty: no disk work on a normal ride. */
+async function storeUnsent(): Promise<void> {
+  if (buffer.length === 0 && !stored) return;
+  stored = buffer.length > 0;
+  await (stored ? AsyncStorage.setItem(UNSENT_KEY, JSON.stringify(buffer)) : AsyncStorage.removeItem(UNSENT_KEY)).catch(() => undefined);
+}
+
 type FlushResult = 'sent' | 'failed' | 'unauthorized' | 'not_tracking' | 'empty';
 
 /**
@@ -139,6 +162,7 @@ type FlushResult = 'sent' | 'failed' | 'unauthorized' | 'not_tracking' | 'empty'
  */
 export async function recordFixes(points: LocationPoint[]): Promise<FlushResult> {
   if (points.length === 0) return 'empty';
+  await restoreUnsent();
   for (const p of points) {
     latest = p;
     if (!lastKept || metersBetween(lastKept, p) >= KEEP_MIN_M) {
@@ -163,13 +187,18 @@ export async function recordFixes(points: LocationPoint[]): Promise<FlushResult>
 export const queueAndFlush = recordFixes;
 
 async function flush(): Promise<FlushResult> {
-  if (flushing || buffer.length === 0) return 'empty';
+  if (flushing) return 'empty';
+  buffer = stillUseful(buffer);
+  if (buffer.length === 0) return 'empty';
   flushing = true;
   const batch = buffer;
+  const giveUp = new AbortController();
+  const timer = setTimeout(() => giveUp.abort(), SEND_TIMEOUT_MS);
   try {
     const token = await SecureStore.getItemAsync(TOKEN_KEY);
     if (!token) {
       buffer = [];
+      await storeUnsent();
       return 'unauthorized';
     }
     const res = await fetch(`${API_BASE_URL}/rider/location`, {
@@ -180,23 +209,29 @@ async function flush(): Promise<FlushResult> {
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(batch.length === 1 ? batch[0] : { points: batch }),
+      signal: giveUp.signal,
     });
     if (res.status === 401) {
       buffer = [];
+      await storeUnsent();
       return 'unauthorized';
     }
     if (!res.ok) {
       // 429/5xx: keep the points for the next run. 422 means a bad point: drop the batch.
-      if (res.status === 422) buffer = buffer.slice(batch.length);
+      if (res.status === 422) buffer = withoutSent(buffer, batch);
+      await storeUnsent();
       return 'failed';
     }
-    buffer = buffer.slice(batch.length);
+    buffer = withoutSent(buffer, batch);
     lastSentAt = Date.now();
+    await storeUnsent();
     const json = (await res.json().catch(() => null)) as { data?: { tracking?: boolean } } | null;
     return json?.data?.tracking === false ? 'not_tracking' : 'sent';
   } catch {
+    await storeUnsent();
     return 'failed'; // offline: keep buffering (capped), retry on the next fix
   } finally {
+    clearTimeout(timer);
     flushing = false;
   }
 }
@@ -336,6 +371,9 @@ export async function stopBackgroundLocation(): Promise<void> {
     }
   });
   buffer = [];
+  restored = true;
+  stored = false;
+  await AsyncStorage.removeItem(UNSENT_KEY).catch(() => undefined);
   lastKept = null;
   latest = null;
   lastSentAt = 0;

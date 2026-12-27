@@ -1,6 +1,8 @@
 import { create, isAxiosError, type AxiosError } from 'axios';
 import * as SecureStore from 'expo-secure-store';
 
+import { requestFailedToConnect, serverAnswered } from '@/lib/connection';
+
 import type { DispatchReason } from './types';
 
 /** SecureStore key of the Sanctum token. The background location task reads it too. */
@@ -52,8 +54,14 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
 }
 
 apiClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    serverAnswered();
+    return response;
+  },
   (error: AxiosError) => {
+    if (error.response) serverAnswered();
+    // A request the app itself cancelled says nothing about the connection.
+    else if (error.code !== 'ERR_CANCELED') requestFailedToConnect();
     const config = error.config;
     const sentToken = Boolean(config?.headers?.Authorization);
     const isAuthCall = /\/rider\/auth\/(login|register|email\/verify|email\/resend)$/.test(config?.url ?? '');
@@ -141,7 +149,7 @@ export function extractErrorMessage(error: unknown): string {
     if (!err.response) {
       return err.code === 'ECONNABORTED'
         ? 'The server took too long to respond. Please try again.'
-        : `Can't reach the server (${API_BASE_URL}). Check your internet connection.`;
+        : "Can't reach the server. Check your internet connection.";
     }
     if (err.message) return err.message;
   }
