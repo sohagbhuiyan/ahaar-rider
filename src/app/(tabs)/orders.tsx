@@ -6,6 +6,7 @@ import { toast } from 'sonner-native';
 
 import { DeliveryMap, type MapPin } from '@/components/delivery/DeliveryMap';
 import { BoxScanner, type ScanFeedback } from '@/components/delivery/BoxScanner';
+import { DistrictList } from '@/components/delivery/DistrictList';
 import { OfferSummary } from '@/components/delivery/OfferSummary';
 import { QuickScanButton, scanErrorFeedback } from '@/components/delivery/QuickScan';
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingSpinner } from '@/components/ui';
@@ -14,6 +15,7 @@ import {
   useAcceptOffer,
   useActiveJob,
   useCarRunsToday,
+  useDistrictDay,
   useLoadBox,
   useOffers,
   useStartRun,
@@ -25,6 +27,7 @@ import {
   DELIVERY_STATUS_LABEL,
   DELIVERY_STATUS_VARIANT,
   isStopFinal,
+  nextRunStop,
   RUN_STATUS_LABEL,
   STOP_STATUS_LABEL,
 } from '@/lib/delivery';
@@ -202,7 +205,10 @@ function CarRunView() {
   const router = useRouter();
   const isOnline = useAuthStore((s) => Boolean(s.profile?.is_active));
   const run = useCarRunsToday({ isOnline });
+  const day = useDistrictDay();
+  const [view, setView] = useState<'districts' | 'stops'>('districts');
   const [filter, setFilter] = useState<'all' | 'pending' | 'completed'>('all');
+  const refresh = () => Promise.all([run.refetch(), day.refetch()]);
 
   if (run.isLoading) return <LoadingSpinner label="Loading your route…" className="flex-1" />;
   if (run.isError) return <ErrorState message={actionErrorMessage(run.error)} onRetry={() => run.refetch()} className="flex-1" />;
@@ -217,7 +223,7 @@ function CarRunView() {
         <Card>
           <EmptyState
             title="No route assigned"
-            description="When dispatch gives you a subscription route, its stops appear here in driving order."
+            description="When dispatch gives you a subscription route, its boxes appear here district by district."
             actionLabel="Refresh"
             onAction={() => run.refetch()}
           />
@@ -226,19 +232,19 @@ function CarRunView() {
     );
   }
 
+  // Without the district list (older server, no signal yet) the stops are all there is to show.
+  const byDistrict = view === 'districts' && Boolean(day.data?.boxes);
   const stops = [...data.stops].sort((a, b) => a.stop_sequence - b.stop_sequence);
   const atKitchen = data.status === 'ready' || data.status === 'loading';
-  const next = data.status === 'dispatched' ? stops.find((s) => !isStopFinal(s.status)) : undefined;
+  const next = data.status === 'dispatched' ? nextRunStop(data) : undefined;
   const pending = stops.filter((s) => !isStopFinal(s.status));
   const filtered = stops.filter((s) =>
     filter === 'pending' ? !isStopFinal(s.status) : filter === 'completed' ? isStopFinal(s.status) : true,
   );
 
-  // The road the server timed leads to its own "next stop"; fall back to ours.
-  const routeStop = stops.find((s) => s.delivery_id === data.route_stop_id) ?? next;
   const routeTo =
-    routeStop && routeStop.address.lat != null && routeStop.address.lng != null
-      ? { lat: Number(routeStop.address.lat), lng: Number(routeStop.address.lng) }
+    next && next.address.lat != null && next.address.lng != null
+      ? { lat: Number(next.address.lat), lng: Number(next.address.lng) }
       : null;
 
   const pins: MapPin[] = [];
@@ -263,7 +269,7 @@ function CarRunView() {
     <View className="flex-1">
       <ScrollView
         contentContainerStyle={{ padding: 20, paddingBottom: 180, gap: 16 }}
-        refreshControl={<RefreshControl refreshing={run.isRefetching} onRefresh={run.refetch} tintColor={colors.brand[500]} />}
+        refreshControl={<RefreshControl refreshing={run.isRefetching} onRefresh={refresh} tintColor={colors.brand[500]} />}
       >
         <RunHeader run={data} />
 
@@ -292,6 +298,26 @@ function CarRunView() {
           </Card>
         ) : null}
 
+        {day.data?.boxes ? (
+          <View className="flex-row rounded-xl border border-border bg-surface p-1" accessibilityRole="tablist">
+            {(['districts', 'stops'] as const).map((v) => (
+              <Pressable
+                key={v}
+                onPress={() => setView(v)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: view === v }}
+                className={cn('min-h-[40px] flex-1 items-center justify-center rounded-lg', view === v && 'bg-brand-50')}
+              >
+                <Text className={cn('text-sm font-bold', view === v ? 'text-brand-700' : 'text-text-secondary')}>
+                  {v === 'districts' ? 'By district' : 'Stop list'}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+
+        {byDistrict && day.data ? <DistrictList day={day.data} /> : (
+        <>
         <View className="flex-row gap-2">
           {(['all', 'pending', 'completed'] as const).map((f) => (
             <Pressable
@@ -362,6 +388,8 @@ function CarRunView() {
             );
           })}
         </View>
+        </>
+        )}
       </ScrollView>
 
       {data.status !== 'draft' && data.status !== 'completed' ? <QuickScanButton bottomOffset={96} /> : null}

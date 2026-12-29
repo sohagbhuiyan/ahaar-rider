@@ -1,5 +1,5 @@
 import { apiClient, multipartConfig } from '../client';
-import type { ActiveJob, CarRun, CarRunStop, ContactChannel, DeliveryKind, DeliveryRecord, DeliveryReport, DeliveryState, DeliverySummary, Handoff, Job, LoadResult, Offer, QuickScan, RiderStats } from '../types';
+import type { ActiveJob, CarRun, CarRunStop, ContactChannel, DeliveryKind, DeliveryRecord, DeliveryReport, DeliveryState, DeliverySummary, DistrictDay, Handoff, Job, LoadResult, Offer, QuickScan, RiderStats } from '../types';
 
 type Coords = { lat?: number; lng?: number };
 
@@ -54,6 +54,11 @@ export const riderDeliveryService = {
   getRunsToday: async (): Promise<CarRun | null> => {
     const { data } = await apiClient.get<{ data: CarRun | null }>('/rider/runs/today');
     return data.data ?? null;
+  },
+
+  getDistricts: async (): Promise<DistrictDay> => {
+    const { data } = await apiClient.get<{ data: DistrictDay }>('/rider/districts');
+    return data.data;
   },
 
   getDelivery: async (id: number | string): Promise<CarRunStop> => {

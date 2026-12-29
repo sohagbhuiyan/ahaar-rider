@@ -266,6 +266,7 @@ function DeliveryStopContent() {
         <View className="items-center">
           <Text className="text-xs font-bold text-brand-700 uppercase tracking-wider">
             Stop #{delivery.stop_sequence}
+            {delivery.order_number ? ` · Order ${delivery.order_number}` : ''}
           </Text>
           <Text className="text-base font-black text-text-primary">
             {delivery.customer_name}

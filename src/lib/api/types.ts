@@ -415,6 +415,60 @@ export type StopStatus =
   | 'skipped'
   | 'returned';
 
+/** The district the delivery charge is set on. `name` is null when the address is in none we know. */
+export interface DistrictRef {
+  key: string;
+  id: number | null;
+  name: string | null;
+  name_ar: string | null;
+  city: string | null;
+}
+
+/** An order is one customer's plan; each of its meals is one box. */
+export interface BoxCounts {
+  boxes: number;
+  orders: number;
+  delivered: number;
+  failed: number;
+  remaining: number;
+}
+
+export type DistrictStop = CarRunStop & { run_id: number };
+
+export interface DistrictLocation extends BoxCounts {
+  key: string;
+  /** Place in the suggested order, 1 first; finished places keep the lowest numbers. */
+  position: number;
+  address: DeliveryAddress;
+  stops: DistrictStop[];
+}
+
+export interface RouteDistrict extends DistrictRef, BoxCounts {
+  /** Where to go first (or next) in this district; null when nothing is left. */
+  next_location_key: string | null;
+  /** What is left here in the suggested order, in a straight line from pin to pin. */
+  distance_km: number;
+  /** In the order to drive them. */
+  locations: DistrictLocation[];
+}
+
+export interface DistrictMeal extends BoxCounts {
+  slot_id: number | null;
+  slot_name: string | null;
+  slot_window: string | null;
+  runs: { run_id: number; run_code: string; status: RunStatus; total_stops: number }[];
+  /** The district of the next stop, over the whole meal. */
+  next_district_key: string | null;
+  starts_from: 'kitchen' | 'last_stop';
+  districts: RouteDistrict[];
+}
+
+/** GET /rider/districts: everything the driver carries today, meal by meal. */
+export interface DistrictDay extends BoxCounts {
+  date: string;
+  meals: DistrictMeal[];
+}
+
 export interface CarRunStop {
   delivery_id: number;
   stop_sequence: number;
@@ -422,6 +476,10 @@ export interface CarRunStop {
   is_loaded: boolean;
   loaded_at: string | null;
   status: StopStatus;
+  /** The plan's number on the sticker, e.g. 261201-001 (newer APIs). */
+  order_number?: string | null;
+  plan_name?: string | null;
+  district?: DistrictRef;
   customer_name: string | null;
   customer_phone?: string | null;
   /** Finished over 2 h ago: the customer phone and door are withheld (area and city kept). */

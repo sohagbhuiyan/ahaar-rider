@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { inlineJson, leafletHtml, TILE_URL } from '../src/lib/maps/leaflet.ts';
+import { inlineJson, leafletHtml, tappedPin, TILE_URL } from '../src/lib/maps/leaflet.ts';
 import { decodePolyline, etaMinutes, etaText, isStraightLine, routeLine } from '../src/lib/maps/route.ts';
 
 // Google's documented example: (38.5,-120.2) → (40.7,-120.95) → (43.252,-126.453).
@@ -65,7 +65,7 @@ test('ETA chip text', () => {
   assert.equal(etaText(null, now), null);
 });
 
-test('OpenStreetMap page: Leaflet + CARTO tiles, line style and state inlined safely', () => {
+test('OpenStreetMap page: Leaflet + OpenStreetMap tiles, line style and state inlined safely', () => {
   const html = leafletHtml(
     {
       pins: [{ id: 'stop-1', lat: 24.7, lng: 46.6, label: '1', title: '1. </script><b>x', color: '#f00' }],
@@ -84,4 +84,12 @@ test('OpenStreetMap page: Leaflet + CARTO tiles, line style and state inlined sa
   assert.equal(html.split('</script>').length, 3, 'only the two real closing tags');
   assert.ok(html.includes('\\u003c/script>'));
   assert.equal(inlineJson('a\u2028b'), '"a\\u2028b"');
+});
+
+test('the map page draws the suggested way and reports the tapped pin', () => {
+  const html = leafletHtml({ pins: [], me: null, line: [], dashed: false, plan: [[21.5, 39.1], [21.6, 39.2]], fitKey: 'a' }, '#EA580C');
+  assert.match(html, /"plan":\[\[21\.5,39\.1\],\[21\.6,39\.2\]\]/);
+  assert.equal(tappedPin('{"type":"pin","id":"l7"}'), 'l7');
+  assert.equal(tappedPin('{"type":"error"}'), null);
+  assert.equal(tappedPin('nonsense'), null);
 });

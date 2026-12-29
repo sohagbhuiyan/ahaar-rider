@@ -12,6 +12,8 @@ export const queryKeys = {
   deliveries: {
     all: ['deliveries'] as const,
     runsToday: () => [...queryKeys.deliveries.all, 'runs', 'today'] as const,
+    /** GET /rider/districts: today's boxes by district and location. */
+    districts: () => [...queryKeys.deliveries.all, 'districts'] as const,
     detail: (id: number | string) => [...queryKeys.deliveries.all, 'detail', String(id)] as const,
   },
   offers: {

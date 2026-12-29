@@ -4,7 +4,7 @@ import { toast } from 'sonner-native';
 
 import type { BadgeVariant } from '@/components/ui';
 import { errorReason, extractErrorMessage } from '@/lib/api/client';
-import type { ActiveJob, CarRunStop, DeliveryStatus, DispatchReason, Job, PodType, RunStatus, WrongRunHint } from '@/lib/api/types';
+import type { ActiveJob, CarRunStop, DeliveryStatus, DispatchReason, Job, PodType, RunStatus, StopStatus, WrongRunHint } from '@/lib/api/types';
 import type { TrackingPlan } from '@/lib/location/backgroundLocation';
 import { hasNativeModule } from '@/lib/nativeCompat';
 
@@ -117,6 +117,18 @@ export function needsTracking(job: ActiveJob | undefined): boolean {
 }
 
 /**
+ * The stop to drive to now: the server's choice (shortest way from the last
+ * door), else the lowest number still open, as before the server planned it.
+ */
+export function nextRunStop<S extends { delivery_id: number; stop_sequence: number; status: StopStatus }>(run: {
+  stops: S[];
+  route_stop_id?: number | null;
+}): S | undefined {
+  const open = run.stops.filter((s) => !isStopFinal(s.status));
+  return open.find((s) => s.delivery_id === run.route_stop_id) ?? open.sort((x, y) => x.stop_sequence - y.stop_sequence)[0];
+}
+
+/**
  * The tracking phase and target for the background task, derived from the
  * job's status only. Callers key effects on `trackingPlanKey`, so a refetch
  * that changes nothing never reconfigures GPS.
@@ -134,9 +146,7 @@ export function trackingPlan(job: ActiveJob | undefined): TrackingPlan | null {
     };
   }
   // Car: the next stop still to deliver.
-  const next = [...job.stops]
-    .filter((s) => !isStopFinal(s.status))
-    .sort((x, y) => x.stop_sequence - y.stop_sequence)[0];
+  const next = nextRunStop(job);
   const a = next?.address;
   return {
     phase: 'on_the_way',
@@ -164,14 +174,14 @@ export function jobTarget(job: Job): { lat: number; lng: number; label: string }
     : null;
 }
 
-/** Google Maps turn-by-turn directions (the app when installed, else the browser). */
+/** Google Maps turn-by-turn directions to the saved pin (the app when installed, else the browser). */
 export function openDirections(target: { lat?: number | null; lng?: number | null; query?: string | null }) {
   const destination =
     target.lat != null && target.lng != null
       ? `${target.lat},${target.lng}`
       : encodeURIComponent(target.query ?? '');
   if (!destination) return;
-  Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=driving`);
+  Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=driving&dir_action=navigate`);
 }
 
 export function callPhone(phone?: string | null) {

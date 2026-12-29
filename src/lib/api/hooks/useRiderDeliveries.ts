@@ -97,6 +97,22 @@ export function useCarRunsToday(options?: { isOnline?: boolean; enabled?: boolea
   });
 }
 
+/** Today's boxes by district and location, over all of the driver's routes. */
+export function useDistrictDay(options: { enabled?: boolean } = {}) {
+  const isFocused = useIsFocused();
+  const signedIn = useSignedIn();
+  const isOnline = useAuthStore((s) => Boolean(s.profile?.is_active));
+
+  return useQuery({
+    queryKey: queryKeys.deliveries.districts(),
+    queryFn: riderDeliveryService.getDistricts,
+    enabled: signedIn && (options.enabled ?? true),
+    staleTime: 1000 * 15,
+    refetchInterval: isOnline && isFocused ? 30_000 : false,
+    refetchIntervalInBackground: false,
+  });
+}
+
 export function useDeliveryDetail(id: number | string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.deliveries.detail(id),
@@ -108,6 +124,7 @@ export function useDeliveryDetail(id: number | string, enabled = true) {
 
 function invalidateRun(qc: QC, deliveryId?: number | string) {
   qc.invalidateQueries({ queryKey: queryKeys.deliveries.runsToday() });
+  qc.invalidateQueries({ queryKey: queryKeys.deliveries.districts() });
   qc.invalidateQueries({ queryKey: queryKeys.activeJob });
   qc.invalidateQueries({ queryKey: queryKeys.rider.stats() });
   if (deliveryId !== undefined) {

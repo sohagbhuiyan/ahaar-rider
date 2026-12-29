@@ -76,6 +76,8 @@ export function RootApp() {
                 <Stack.Screen name="(tabs)" />
                 <Stack.Screen name="order/[id]/index" />
                 <Stack.Screen name="order/[id]/chat" />
+                <Stack.Screen name="district/[key]" />
+                <Stack.Screen name="location/[key]" />
                 <Stack.Screen name="delivery/[id]" />
                 <Stack.Screen name="notifications" />
                 <Stack.Screen

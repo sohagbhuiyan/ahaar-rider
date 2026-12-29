@@ -5,7 +5,7 @@ import type MapView from 'react-native-maps';
 import type { WebView } from 'react-native-webview';
 
 import type { RiderRoute } from '@/lib/api/types';
-import { inlineJson, leafletHtml, type WebMapState } from '@/lib/maps/leaflet';
+import { inlineJson, leafletHtml, tappedPin, type WebMapState } from '@/lib/maps/leaflet';
 import { binaryHasGoogleMapsKey, loadMaps, loadWebView, usesNativeMap, webViewLinked } from '@/lib/maps/native';
 import { etaText, isStraightLine, routeLine, type LatLng } from '@/lib/maps/route';
 import { colors } from '@/lib/theme';
@@ -62,7 +62,12 @@ interface Props {
   route?: RiderRoute | null;
   /** Where the route ends (the pin it leads to). Used for the straight line when there is no road. */
   routeTo?: { lat: number; lng: number } | null;
+  /** The suggested way past the stops still to do, in order. */
+  plan?: LatLng[];
+  onPinPress?: (id: string) => void;
 }
+
+const NO_PLAN: LatLng[] = [];
 
 /**
  * Kitchen, stops and the road to the current target, with an ETA.
@@ -72,7 +77,7 @@ interface Props {
  * OpenStreetMap in a WebView otherwise — so a build without a Google Maps key
  * still shows a real map instead of crashing or showing nothing.
  */
-export function DeliveryMap({ pins, className, height = 220, route, routeTo }: Props) {
+export function DeliveryMap({ pins, className, height = 220, route, routeTo, plan = NO_PLAN, onPinPress }: Props) {
   const valid = useMemo(
     () => pins.filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng)),
     [pins],
@@ -92,9 +97,17 @@ export function DeliveryMap({ pins, className, height = 220, route, routeTo }: P
     >
       <MapBoundary>
         {usesNativeMap() ? (
-          <NativeDeliveryMap pins={valid} fitKey={fitKey} line={line} dashed={dashed} />
+          <NativeDeliveryMap pins={valid} fitKey={`${fitKey}@${height}`} line={line} dashed={dashed} plan={plan} onPinPress={onPinPress} />
         ) : (
-          <WebDeliveryMap pins={valid} fitKey={fitKey} line={line} dashed={dashed} me={route?.from ?? null} />
+          <WebDeliveryMap
+            pins={valid}
+            fitKey={fitKey}
+            line={line}
+            dashed={dashed}
+            me={route?.from ?? null}
+            plan={plan}
+            onPinPress={onPinPress}
+          />
         )}
       </MapBoundary>
 
@@ -120,11 +133,15 @@ function NativeDeliveryMap({
   fitKey,
   line,
   dashed,
+  plan,
+  onPinPress,
 }: {
   pins: MapPin[];
   fitKey: string;
   line: LatLng[];
   dashed: boolean;
+  plan: LatLng[];
+  onPinPress?: (id: string) => void;
 }) {
   const { default: NativeMapView, Marker, Polyline, PROVIDER_GOOGLE } = loadMaps();
   const ref = useRef<MapView>(null);
@@ -154,6 +171,9 @@ function NativeDeliveryMap({
       toolbarEnabled={false}
       initialRegion={{ latitude: first.lat, longitude: first.lng, latitudeDelta: 0.05, longitudeDelta: 0.05 }}
     >
+      {plan.length >= 2 ? (
+        <Polyline coordinates={plan} strokeColor="#334155" strokeWidth={3} lineDashPattern={[2, 7]} />
+      ) : null}
       {line.length >= 2 ? (
         <Polyline
           testID="delivery-map-route"
@@ -169,6 +189,7 @@ function NativeDeliveryMap({
           coordinate={{ latitude: pin.lat, longitude: pin.lng }}
           title={pin.title}
           description={pin.description}
+          onPress={onPinPress ? () => onPinPress(pin.id) : undefined}
           zIndex={pin.highlighted ? 10 : 1}
         >
           <View
@@ -202,6 +223,7 @@ function webState(
   line: LatLng[],
   dashed: boolean,
   me: { lat: number; lng: number } | null,
+  plan: LatLng[],
 ): WebMapState {
   return {
     pins: pins.map((p) => ({
@@ -216,6 +238,7 @@ function webState(
     me: me ? [me.lat, me.lng] : null,
     line: line.map((p) => [p.latitude, p.longitude]),
     dashed,
+    plan: plan.map((p) => [p.latitude, p.longitude]),
     fitKey,
   };
 }
@@ -226,12 +249,16 @@ function WebDeliveryMap({
   line,
   dashed,
   me,
+  plan,
+  onPinPress,
 }: {
   pins: MapPin[];
   fitKey: string;
   line: LatLng[];
   dashed: boolean;
   me: { lat: number; lng: number } | null;
+  plan: LatLng[];
+  onPinPress?: (id: string) => void;
 }) {
   const WebViewLib = loadWebView();
   const web = useRef<WebView>(null);
@@ -239,8 +266,8 @@ function WebDeliveryMap({
   const meLat = me?.lat ?? null;
   const meLng = me?.lng ?? null;
   const state = useMemo(
-    () => webState(pins, fitKey, line, dashed, meLat !== null && meLng !== null ? { lat: meLat, lng: meLng } : null),
-    [pins, fitKey, line, dashed, meLat, meLng],
+    () => webState(pins, fitKey, line, dashed, meLat !== null && meLng !== null ? { lat: meLat, lng: meLng } : null, plan),
+    [pins, fitKey, line, dashed, meLat, meLng, plan],
   );
   // Built once: a new string would reload the page and lose the rider's pan/zoom.
   const [html] = useState(() => leafletHtml(state, colors.brand[500]));
@@ -265,12 +292,15 @@ function WebDeliveryMap({
       originWhitelist={['*']}
       source={{ html, baseUrl: 'https://ahaar.store' }}
       onMessage={(event) => {
-        if (event.nativeEvent.data.includes('"error"')) setFailed(true);
+        const pin = tappedPin(event.nativeEvent.data);
+        if (pin) onPinPress?.(pin);
+        else if (event.nativeEvent.data.includes('"error"')) setFailed(true);
       }}
       onError={() => setFailed(true)}
       javaScriptEnabled
       domStorageEnabled
       scrollEnabled={false}
+      nestedScrollEnabled
       bounces={false}
       overScrollMode="never"
       setSupportMultipleWindows={false}

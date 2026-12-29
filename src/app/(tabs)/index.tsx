@@ -17,9 +17,10 @@ import BellIcon from '@/components/icons/BellIcon';
 import { Badge, Button, Card } from '@/components/ui';
 import { extractErrorMessage } from '@/lib/api/client';
 import { useUnreadNotificationCount } from '@/lib/api/hooks/useNotifications';
-import { useActiveJob, useCarRunsToday, useOffers, useRiderStats } from '@/lib/api/hooks/useRiderDeliveries';
+import { useActiveJob, useCarRunsToday, useDistrictDay, useOffers, useRiderStats } from '@/lib/api/hooks/useRiderDeliveries';
 import { useToggleShiftStatus } from '@/lib/api/hooks/useRiderShift';
 import { DELIVERY_STATUS_LABEL, DELIVERY_STATUS_VARIANT, RUN_STATUS_LABEL } from '@/lib/delivery';
+import { countsLabel, districtsLabel } from '@/lib/districts';
 import { formatMoney } from '@/lib/utils';
 import { useRiderMe } from '@/lib/api/hooks/useRiderAuth';
 import { useAuthStore } from '@/lib/auth/authStore';
@@ -44,6 +45,8 @@ export default function HomeScreen() {
     isRefetching: refetchingCarRun,
     refetch: refetchCarRun,
   } = useCarRunsToday({ isOnline, enabled: isCar });
+
+  const { data: districtDay, refetch: refetchDistricts } = useDistrictDay({ enabled: isCar });
 
   const {
     data: availableOrders = [],
@@ -101,6 +104,7 @@ export default function HomeScreen() {
       refetchActiveJob(),
       refetchUnread(),
       isCar ? refetchCarRun() : Promise.resolve(),
+      isCar ? refetchDistricts() : Promise.resolve(),
       isBike ? refetchOrders() : Promise.resolve(),
     ]);
   };
@@ -327,6 +331,12 @@ export default function HomeScreen() {
                       variant={carRun.status === 'dispatched' ? 'brand' : carRun.status === 'completed' ? 'success' : 'warning'}
                     />
                   </View>
+
+                  {districtDay?.boxes ? (
+                    <Text className="pt-3 text-sm font-bold text-text-primary">
+                      Today: {countsLabel(districtDay)} · {districtsLabel(districtDay)}
+                    </Text>
+                  ) : null}
 
                   <View className="py-3">
                     <View className="flex-row justify-between text-xs text-text-secondary mb-1.5">
